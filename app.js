@@ -1,0 +1,1157 @@
+import {
+  uid, today, ymd, getPin, setPin, cached, forget, fetchAll, apply, replaceAll, syncCalendar, applyLocal,
+} from './store.js';
+
+/* ---------- state ---------- */
+let S = null;                            // all data (people, conditions, meds, appts) from the Google Sheet
+const ui = {
+  lang: localStorage.getItem('fh.lang') === 'en' ? 'en' : 'zh', // each phone picks its own language
+  offline: false,                        // last contact with the Sheet failed → read-only
+  syncedAt: null,
+  busy: false,
+  person: localStorage.getItem('fh.person') || 'p1', // single person (Meds page)
+  all: localStorage.getItem('fh.all') === '1',       // "Everyone" on Calendar/Search
+  month: today().slice(0, 7),
+  day: today(),
+  query: '',
+};
+
+const $ = (sel) => document.querySelector(sel);
+const view = $('#view');
+const sheet = $('#sheet');
+const form = $('#sheetForm');
+
+/* ---------- language: one at a time ---------- */
+const t = (zh, en) => (ui.lang === 'en' ? en : zh);
+/** Name of a person / condition in the chosen language (falls back to the other one if empty). */
+const nm = (o, lang = ui.lang) => (lang === 'en' ? (o.en || o.zh) : (o.zh || o.en)) || (lang === 'en' ? 'Unnamed' : '未命名');
+
+const TIMES = [
+  ['morning', '早上', 'Morning'],
+  ['noon', '中午', 'Noon'],
+  ['night', '晚上', 'Night'],
+  ['bedtime', '睡前', 'Bedtime'],
+];
+const MEALS = [
+  ['before', '饭前', 'Before meals'],
+  ['after', '饭后', 'After meals'],
+  ['with', '随餐', 'With meals'],
+  ['any', '不拘', 'Any time'],
+];
+const WD = '日一二三四五六';
+const WD_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MON_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function setLang(lang) {
+  ui.lang = lang;
+  localStorage.setItem('fh.lang', lang);
+  applyStatic();
+  if (S) render();
+}
+
+/** Text that lives in index.html: elements carry data-zh / data-en (and data-zh-label for aria-label). */
+function applyStatic() {
+  document.documentElement.lang = ui.lang === 'en' ? 'en' : 'zh-Hans';
+  document.title = t('家庭健康', 'Family Health');
+  document.querySelectorAll('[data-zh]').forEach((el) => { el.textContent = el.dataset[ui.lang]; });
+  document.querySelectorAll('[data-zh-label]').forEach((el) => {
+    el.setAttribute('aria-label', ui.lang === 'en' ? el.dataset.enLabel : el.dataset.zhLabel);
+  });
+  document.querySelectorAll('[data-lang]').forEach((el) => el.setAttribute('aria-pressed', String(el.dataset.lang === ui.lang)));
+}
+
+const langToggle = () => `
+  <div class="lang-toggle">
+    <button type="button" data-lang="zh" aria-pressed="${ui.lang === 'zh'}">中文</button>
+    <button type="button" data-lang="en" aria-pressed="${ui.lang === 'en'}">EN</button>
+  </div>`;
+
+/* ---------- helpers ---------- */
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+const person = (id) => S.people.find((p) => p.id === id) || { zh: '?', en: '?' };
+const cond = (id) => S.conditions.find((c) => c.id === id) || { zh: '其他', en: 'Other', color: '#777' };
+
+function fmtDate(s, lang = ui.lang) {
+  const [y, m, d] = s.split('-').map(Number);
+  const dow = new Date(y, m - 1, d).getDay();
+  return lang === 'en' ? `${WD_EN[dow]}, ${d} ${MON_EN[m - 1]} ${y}` : `${y}年${m}月${d}日 (${WD[dow]})`;
+}
+function daysFromToday(s) {
+  const [y, m, d] = s.split('-').map(Number);
+  const now = new Date(); now.setHours(0, 0, 0, 0);
+  return Math.round((new Date(y, m - 1, d) - now) / 86400000);
+}
+function relLabel(s) {
+  const n = daysFromToday(s);
+  if (n === 0) return t('今天', 'Today');
+  if (n === 1) return t('明天', 'Tomorrow');
+  if (n === -1) return t('昨天', 'Yesterday');
+  if (n > 0) return t(`还有 ${n} 天`, `in ${n} days`);
+  return t(`${-n} 天前`, `${-n} days ago`);
+}
+function timesText(m, lang = ui.lang) {
+  return TIMES.filter(([k]) => (m.times || []).includes(k)).map(([, zh, en]) => (lang === 'en' ? en : zh)).join(' · ');
+}
+function mealText(m, lang = ui.lang) {
+  const x = MEALS.find(([k]) => k === m.meal);
+  return x ? (lang === 'en' ? x[2] : x[1]) : '';
+}
+/** Stop reasons are saved as codes ('changed' / 'stopped') or the family's own words. */
+function reasonText(r) {
+  if (!r) return '';
+  if (r === 'changed' || r.startsWith('换药')) return t('换药 / 改剂量', 'Dose changed');
+  if (r === 'stopped' || r.startsWith('停药')) return t('停药', 'Stopped');
+  return r;
+}
+const isActive = (m) => !m.endDate;
+const sortAppts = (a, b) => (a.date + a.time).localeCompare(b.date + b.time);
+
+/** In-app yes/no box (big text). Replaces confirm(), which some browsers/webviews block. */
+function ask(msg, { ok = t('确定', 'OK'), cancel = t('取消', 'Cancel'), danger = false } = {}) {
+  return new Promise((resolve) => {
+    const d = $('#ask');
+    $('#askBody').innerHTML = msg.split('\n').map(esc).join('<br>');
+    const yes = $('#askYes');
+    const no = $('#askNo');
+    yes.textContent = ok;
+    yes.className = `btn ${danger ? 'danger-fill' : 'primary'}`;
+    no.textContent = cancel;
+    no.hidden = cancel === null;
+    const done = (v) => { d.close(); resolve(v); };
+    yes.onclick = () => done(true);
+    no.onclick = () => done(false);
+    d.oncancel = (e) => { e.preventDefault(); done(false); };
+    d.showModal();
+  });
+}
+const tell = (msg) => ask(msg, { ok: t('知道了', 'OK'), cancel: null });
+
+/* ---------- talking to the Google Sheet ---------- */
+const offlineMsg = () => t('没有网络，现在只能看，不能新增或修改。', 'No internet. You can view, but not add or change anything.');
+
+function fmtTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return `${fmtDate(ymd(d))} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function setBusy(on, text = t('保存中…', 'Saving…')) {
+  ui.busy = on;
+  const el = $('#toast');
+  el.textContent = text;
+  el.hidden = !on;
+}
+
+function showToast(text, ms = 3500) {
+  const el = $('#toast');
+  el.textContent = text;
+  el.hidden = false;
+  setTimeout(() => { if (!ui.busy) el.hidden = true; }, ms);
+}
+
+function setOffline(off) {
+  ui.offline = off;
+  const b = $('#statusBanner');
+  b.hidden = !off;
+  if (off) {
+    const time = esc(fmtTime(ui.syncedAt));
+    b.querySelector('span').innerHTML = t(`📴 <b>离线</b>：显示 ${time} 的资料，只能看。`, `📴 <b>Offline</b>: showing data from ${time}. View only.`);
+  }
+}
+
+/** Server / connection problems in the chosen language (the server's own text is only a fallback). */
+function errorText(e) {
+  return {
+    auth: t('PIN 不对', 'Wrong PIN'),
+    locked: t('错太多次，请 15 分钟后再试。', 'Too many wrong PINs. Try again in 15 minutes.'),
+    nopin: t('PIN 还没设定。请在 Google Sheet 菜单「家庭健康 → ② 设定 PIN」。', 'No PIN set yet. Set it in the Google Sheet menu: 家庭健康 → ② 设定 PIN.'),
+    offline: t('没有网络', 'No internet'),
+  }[e.code] || e.message;
+}
+
+/** Handles an API error. Returns false so a form stays open. */
+async function handleError(e) {
+  if (e.code === 'offline') {
+    setOffline(true);
+    await tell(offlineMsg());
+  } else if (e.code === 'auth' || e.code === 'nopin' || e.code === 'locked') {
+    forget();
+    S = null;
+    showPin(errorText(e));
+  } else {
+    await tell(`${t('出错了', 'Something went wrong')}\n${e.message}`);
+  }
+  return false;
+}
+
+/*
+ * Saving. Google Apps Script takes a few seconds per call, so the screen does not wait:
+ * the change shows at once (applyLocal), and the saves go to the Sheet one after another
+ * in the background. When the last one is done, the screen takes the Sheet's data (which
+ * also brings in other family members' changes). If a save fails, the screen goes back
+ * to the last data the Sheet confirmed and a message explains it.
+ * When the phone is already known to be offline, nothing is shown as saved: the form stays open.
+ */
+let pending = 0;
+let queue = Promise.resolve();
+const failures = [];
+
+const canRedraw = () => !sheet.open && !(route() === 'settings' && document.activeElement?.matches('input'));
+
+async function run(ops, { rerender = true } = {}) {
+  if (ui.offline) return runAndWait(ops, rerender);
+  S = applyLocal(S, ops);
+  if (rerender) render();
+  pending++;
+  setBusy(true, t('☁️ 保存中…', '☁️ Saving…'));
+  queue = queue
+    .then(() => apply(ops))
+    .catch((e) => { failures.push(e); })
+    .then(afterSave);
+  return true;
+}
+
+async function afterSave() {
+  pending--;
+  if (pending) return;
+  setBusy(false);
+  const c = cached(); // = the Sheet's latest data (store.js keeps every successful reply)
+  if (c) { S = c.state; ui.syncedAt = c.syncedAt; }
+  const errs = failures.splice(0);
+  if (!errs.length) {
+    setOffline(false);
+    showToast(t('✅ 已保存', '✅ Saved'), 1500);
+    if (canRedraw()) render();
+    syncCalendarSoon();
+    return;
+  }
+  render();
+  const auth = errs.find((e) => ['auth', 'nopin', 'locked'].includes(e.code));
+  if (auth) return handleError(auth);
+  const off = errs.some((e) => e.code === 'offline');
+  if (off) setOffline(true);
+  await tell(off
+    ? t('没有网络，刚才的修改没有保存。\n请连上网络后再做一次。', 'No internet — your last change was NOT saved.\nPlease do it again when you are online.')
+    : `${t('刚才的修改没有保存', 'Your last change was not saved')}\n${errs[0].message}`);
+}
+
+/** The old way (wait for Google): used when offline, so the form stays open if it fails again. */
+async function runAndWait(ops, rerender) {
+  if (ui.busy) return false;
+  setBusy(true);
+  try {
+    S = await apply(ops);
+    ui.syncedAt = new Date().toISOString();
+    setOffline(false);
+    if (rerender) render();
+    syncCalendarSoon();
+    return true;
+  } catch (e) {
+    return handleError(e);
+  } finally {
+    setBusy(false);
+  }
+}
+
+/** Update Google Calendar in the background (slow, so nobody waits for it). */
+let calRunning = false;
+let calAgain = false;
+function syncCalendarSoon() {
+  if (calRunning) { calAgain = true; return; }
+  calRunning = true;
+  syncCalendar()
+    .then((r) => {
+      if (r.errors?.length) showToast(t('⚠️ Google Calendar 没更新，下次保存会再试。', '⚠️ Google Calendar was not updated. It will retry on the next save.'), 6000);
+    })
+    .catch(() => { /* next save retries */ })
+    .finally(() => {
+      calRunning = false;
+      if (calAgain) { calAgain = false; syncCalendarSoon(); }
+    });
+}
+
+/** Load the newest data from the Sheet. Quiet: if it fails, keep showing the saved copy. */
+async function refresh() {
+  if (pending) return; // saves still on the way; their reply brings fresh data anyway
+  try {
+    const fresh = await fetchAll();
+    if (pending) return; // a save started meanwhile — don't overwrite it on screen
+    S = fresh;
+    ui.syncedAt = new Date().toISOString();
+    setOffline(false);
+  } catch (e) {
+    if (e.code !== 'offline') return handleError(e);
+    setOffline(true);
+  }
+  if (S) {
+    if (canRedraw()) render(); // don't redraw over a half-typed form or settings field
+  } else {
+    view.innerHTML = `<div class="empty">${t('没有网络，这部机也还没有资料。<br>请连上网络再打开。', 'No internet, and no data on this phone yet.<br>Please connect and open the app again.')}</div>`;
+  }
+}
+
+/* ---------- PIN screen ---------- */
+function showPin(msg = '') {
+  $('#pinView').hidden = false;
+  $('#pinMsg').textContent = msg;
+  $('#pinInput').value = '';
+  setTimeout(() => $('#pinInput').focus(), 50);
+}
+
+$('#pinForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pin = $('#pinInput').value.trim();
+  if (!/^\d{6}$/.test(pin)) { $('#pinMsg').textContent = t('要 6 位数字', 'Please enter 6 digits'); return; }
+  $('#pinMsg').textContent = t('检查中…', 'Checking…');
+  try {
+    S = await fetchAll(pin);
+    setPin(pin);
+    ui.syncedAt = new Date().toISOString();
+    setOffline(false);
+    $('#pinView').hidden = true;
+    start();
+  } catch (err) {
+    $('#pinMsg').textContent = errorText(err);
+    $('#pinInput').value = '';
+  }
+});
+
+/* ---------- top bar + ☰ menu ---------- */
+// Header shows whose data is on screen; the ☰ menu (top-left) switches person and language.
+function renderPersonBar(tab) {
+  const allowAll = tab === 'calendar' || tab === 'search';
+  const sel = allowAll && ui.all ? 'all' : ui.person;
+  $('#whoName').textContent = tab === 'settings' ? t('设定', 'Settings')
+    : sel === 'all' ? t('全家', 'Everyone')
+    : nm(person(ui.person));
+  const btns = S.people.map((x) =>
+    `<button type="button" data-person="${x.id}" aria-pressed="${sel === x.id}">${esc(nm(x))}</button>`);
+  btns.push(allowAll
+    ? `<button type="button" data-person="all" aria-pressed="${sel === 'all'}">${t('全家', 'Everyone')}</button>`
+    : `<p class="drawer-hint">${t('「全家」可以在 📅 预约和 🔍 搜索页选。', '"Everyone" is on the 📅 Appointments and 🔍 Search pages.')}</p>`);
+  btns.push(`<button type="button" class="drawer-add" data-act="person-add">${t('＋ 新增家人', '＋ Add family member')}</button>`);
+  $('#personList').innerHTML = btns.join('');
+  $('#drawerLang').innerHTML = langToggle();
+}
+
+function openDrawer() {
+  $('#drawer').hidden = false;
+  $('#menuBtn').setAttribute('aria-expanded', 'true');
+  $('#personList button[aria-pressed="true"]')?.focus();
+}
+function closeDrawer() {
+  $('#drawer').hidden = true;
+  $('#menuBtn').setAttribute('aria-expanded', 'false');
+}
+$('#menuBtn').addEventListener('click', () => ($('#drawer').hidden ? openDrawer() : closeDrawer()));
+$('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); }); // tap outside
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#drawer').hidden) closeDrawer(); });
+const showsAll = () => ui.all && (route() === 'calendar' || route() === 'search');
+const forPerson = (x) => showsAll() || x.personId === ui.person;
+
+/* ---------- pages ---------- */
+// Pages: #meds #history #calendar #results #test/<testId> #search #settings
+function route() {
+  const r = location.hash.slice(1).split('/')[0] || 'meds';
+  return ['meds', 'history', 'calendar', 'results', 'test', 'search', 'settings'].includes(r) ? r : 'meds';
+}
+const routeArg = () => decodeURIComponent(location.hash.split('/')[1] || '');
+
+function render() {
+  if (!S) return;
+  S.tests ||= []; // copies saved before test results existed
+  S.results ||= [];
+  if (!S.people.some((p) => p.id === ui.person)) ui.person = S.people[0]?.id;
+  const r = route();
+  const tab = { history: 'meds', test: 'results' }[r] || r;
+  document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  renderPersonBar(r);
+  $('#fab').hidden = r === 'settings' || r === 'history';
+  ({
+    meds: pageMeds, history: pageHistory, calendar: pageCalendar, results: pageResults, test: pageTest,
+    search: pageSearch, settings: pageSettings,
+  })[r]();
+}
+
+function medCard(m, { actions = true, showCond = false } = {}) {
+  const c = cond(m.conditionId);
+  const amount = esc(m.amount) || '—';
+  return `
+  <div class="card ${isActive(m) ? '' : 'past'}" style="--c:${esc(c.color)}">
+    <div class="med-name">${esc(m.name)}<span class="strength">${esc(m.strength)}</span></div>
+    <div class="med-line">${t(`每次 ${amount}`, `${amount} each time`)} · ${esc(mealText(m))}</div>
+    <div class="med-line">${esc(timesText(m))}</div>
+    ${m.notes ? `<div class="med-line muted">📝 ${esc(m.notes)}</div>` : ''}
+    <div class="chips">
+      ${showCond ? `<span class="chip cond" style="--c:${esc(c.color)}">${esc(nm(c))}</span>` : ''}
+      <span class="chip">${isActive(m)
+        ? t(`从 ${fmtDate(m.startDate)} 开始`, `Since ${fmtDate(m.startDate)}`)
+        : `${fmtDate(m.startDate)} → ${fmtDate(m.endDate)}`}</span>
+      ${!isActive(m) && m.stopReason ? `<span class="chip">${esc(reasonText(m.stopReason))}</span>` : ''}
+    </div>
+    ${actions ? `
+    <div class="btn-row">
+      <button type="button" class="btn small" data-act="med-change" data-id="${m.id}">${t('换药 / 改剂量', 'Change dose')}</button>
+      <button type="button" class="btn small" data-act="med-edit" data-id="${m.id}">${t('修改', 'Edit')}</button>
+      <button type="button" class="btn small danger" data-act="med-stop" data-id="${m.id}">${t('停药', 'Stop')}</button>
+    </div>` : ''}
+  </div>`;
+}
+
+function activeMedsByCondition(pid) {
+  const meds = S.meds.filter((m) => m.personId === pid && isActive(m));
+  return S.conditions
+    .map((c) => ({ c, meds: meds.filter((m) => m.conditionId === c.id) }))
+    .filter((g) => g.meds.length);
+}
+
+function pageMeds() {
+  const name = esc(nm(person(ui.person)));
+  const groups = activeMedsByCondition(ui.person);
+  view.innerHTML = `
+    <div class="page-head">
+      <h1>${t(`${name}现在吃的药`, `${name}'s current medicines`)}</h1>
+      ${groups.length ? `<button type="button" class="btn primary" data-act="doctor">${t('👨‍⚕️ 给医生看', '👨‍⚕️ Show doctor')}</button>` : ''}
+    </div>
+    ${groups.length ? groups.map(({ c, meds }) => `
+      <section class="group">
+        <div class="group-title"><span class="dot" style="--c:${esc(c.color)}"></span><h2>${esc(nm(c))}</h2></div>
+        ${meds.map((m) => medCard(m)).join('')}
+      </section>`).join('')
+    : `<div class="empty">${t(`还没有记录${name}的药物。<br>按右下角 ＋ 新增。`, `No medicines for ${name} yet.<br>Tap ＋ at the bottom right to add one.`)}</div>`}
+    <p><a class="btn link" href="#history">${t('📜 用药历史', '📜 Medicine history')}</a></p>`;
+}
+
+function pageHistory() {
+  const name = esc(nm(person(ui.person)));
+  const meds = S.meds.filter((m) => m.personId === ui.person)
+    .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
+  view.innerHTML = `
+    <p><a class="btn link" href="#meds">${t('‹ 返回', '‹ Back')}</a></p>
+    <h1>${t(`${name}用药历史`, `${name}'s medicine history`)}</h1>
+    <p class="muted">${t('包括已经停的药。', 'Includes medicines that were stopped.')}</p>
+    ${meds.length ? meds.map((m) => `
+      ${medCard(m, { actions: false, showCond: true })}
+      <div style="margin:-4px 0 12px"><button type="button" class="btn link" data-act="med-edit" data-id="${m.id}">${t('修改 / 删除', 'Edit / delete')}</button></div>`).join('')
+    : `<div class="empty">${t('没有记录', 'No records')}</div>`}`;
+}
+
+function apptCard(a, { showDate = true } = {}) {
+  const c = cond(a.conditionId);
+  const past = daysFromToday(a.date) < 0;
+  return `
+  <button type="button" class="card ${past ? 'past' : ''}" style="--c:${esc(c.color)}" data-act="appt-edit" data-id="${a.id}">
+    <div class="appt-when">${showDate ? fmtDate(a.date) + ' · ' : ''}${esc(a.time || '')}<span class="rel">${relLabel(a.date)}</span></div>
+    <div class="chips">
+      ${showsAll() ? `<span class="chip person">${esc(nm(person(a.personId)))}</span>` : ''}
+      <span class="chip cond" style="--c:${esc(c.color)}">${esc(nm(c))}</span>
+    </div>
+    ${a.place ? `<div class="appt-line">🏥 ${esc(a.place)}</div>` : ''}
+    ${a.doctor ? `<div class="appt-line">👨‍⚕️ ${esc(a.doctor)}</div>` : ''}
+    ${a.notes ? `<div class="appt-line muted">📝 ${esc(a.notes)}</div>` : ''}
+  </button>`;
+}
+
+function pageCalendar() {
+  const [y, m] = ui.month.split('-').map(Number);
+  const first = new Date(y, m - 1, 1);
+  const days = new Date(y, m, 0).getDate();
+  const appts = S.appts.filter(forPerson);
+  const byDay = {};
+  appts.forEach((a) => (byDay[a.date] ||= []).push(a));
+
+  const dows = ui.lang === 'en' ? WD_EN : WD.split('');
+  let cells = dows.map((d) => `<div class="cal-dow">${d}</div>`).join('');
+  for (let i = 0; i < first.getDay(); i++) cells += '<div class="cal-day blank"></div>';
+  for (let d = 1; d <= days; d++) {
+    const key = ymd(new Date(y, m - 1, d));
+    const dots = (byDay[key] || []).slice(0, 4).map((a) => `<i style="--c:${esc(cond(a.conditionId).color)}"></i>`).join('');
+    cells += `<button type="button" class="cal-day ${key === today() ? 'today' : ''} ${key === ui.day ? 'sel' : ''}" data-act="day" data-day="${key}">
+      ${d}<span class="cal-dots">${dots}</span></button>`;
+  }
+
+  const dayList = (byDay[ui.day] || []).sort(sortAppts);
+  const upcoming = appts.filter((a) => daysFromToday(a.date) >= 0).sort(sortAppts).slice(0, 5);
+
+  view.innerHTML = `
+    <div class="cal-head">
+      <button type="button" class="cal-nav" data-act="month" data-step="-1" aria-label="${t('上个月', 'Previous month')}">‹</button>
+      <div class="title">${t(`${y}年${m}月`, `${MONTH_EN[m - 1]} ${y}`)}</div>
+      <button type="button" class="cal-nav" data-act="month" data-step="1" aria-label="${t('下个月', 'Next month')}">›</button>
+    </div>
+    <div class="cal-grid">${cells}</div>
+    <div class="btn-row"><button type="button" class="btn small" data-act="today">${t('回到今天', 'Today')}</button></div>
+
+    <div class="section-label">${fmtDate(ui.day)}</div>
+    ${dayList.length ? dayList.map((a) => apptCard(a, { showDate: false })).join('')
+      : `<div class="empty">${t('这天没有预约<br><small>按 ＋ 新增</small>', 'No appointments this day<br><small>Tap ＋ to add one</small>')}</div>`}
+
+    <div class="section-label">${t('⏰ 接下来的预约', '⏰ Upcoming')}</div>
+    ${upcoming.length ? upcoming.map((a) => apptCard(a)).join('') : `<div class="empty">${t('没有接下来的预约', 'Nothing upcoming')}</div>`}`;
+}
+
+function matches(q, ...fields) {
+  const hay = fields.join(' ').toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+}
+
+function pageSearch() {
+  view.innerHTML = `
+    <h1>${t('搜索', 'Search')}</h1>
+    <input class="search-box" id="q" type="search" placeholder="${t('例如：糖尿 / Dr. Lim / HTAA / Metformin', 'e.g. diabetes / Dr. Lim / HTAA / Metformin')}" value="${esc(ui.query)}" autocomplete="off">
+    <div id="results"></div>`;
+  const q = $('#q');
+  q.addEventListener('input', () => { ui.query = q.value; renderResults(); });
+  renderResults();
+}
+
+function renderResults() {
+  const box = $('#results');
+  const q = ui.query.trim();
+  if (!q) {
+    const doctors = [...new Set(S.appts.map((a) => a.doctor).filter(Boolean))];
+    const words = [...S.conditions.map((c) => nm(c)), ...doctors];
+    box.innerHTML = `
+      <div class="section-label">${t('快速搜索', 'Quick search')}</div>
+      <div class="chips">${words.map((w) => `<button type="button" class="btn small" data-act="quick" data-q="${esc(w)}">${esc(w)}</button>`).join('')}</div>`;
+    return;
+  }
+  // Search matches both languages, whatever language is on screen.
+  const appts = S.appts.filter(forPerson).filter((a) => {
+    const c = cond(a.conditionId); const p = person(a.personId);
+    return matches(q, c.zh, c.en, a.place, a.doctor, a.notes, a.date, fmtDate(a.date, 'zh'), fmtDate(a.date, 'en'), p.zh, p.en);
+  });
+  const upcoming = appts.filter((a) => daysFromToday(a.date) >= 0).sort(sortAppts);
+  const past = appts.filter((a) => daysFromToday(a.date) < 0).sort(sortAppts).reverse();
+  const meds = S.meds.filter(forPerson).filter((m) => {
+    const c = cond(m.conditionId); const p = person(m.personId);
+    return matches(q, m.name, m.strength, m.notes, c.zh, c.en, p.zh, p.en);
+  }).sort((a, b) => Number(isActive(b)) - Number(isActive(a)) || (b.startDate || '').localeCompare(a.startDate || ''));
+
+  const medsHtml = meds.map((m) => `${showsAll() ? `<div class="chips" style="margin-bottom:4px"><span class="chip person">${esc(nm(person(m.personId)))}</span></div>` : ''}${medCard(m, { actions: false, showCond: true })}`).join('');
+  box.innerHTML = `
+    ${!appts.length && !meds.length ? `<div class="empty" style="margin-top:14px">${t('找不到', 'No results')}</div>` : ''}
+    ${upcoming.length ? `<div class="section-label">${t('⏰ 接下来', '⏰ Upcoming')} (${upcoming.length})</div>${upcoming.map((a) => apptCard(a)).join('')}` : ''}
+    ${past.length ? `<div class="section-label">${t('🗂 以前的预约', '🗂 Past')} (${past.length})</div>${past.map((a) => apptCard(a)).join('')}` : ''}
+    ${meds.length ? `<div class="section-label">${t('💊 药物', '💊 Medicines')} (${meds.length})</div>${medsHtml}` : ''}`;
+}
+
+function pageSettings() {
+  view.innerHTML = `
+    <h1>${t('设定', 'Settings')}</h1>
+
+    <div class="section-label">${t('语言', 'Language')}</div>
+    ${langToggle()}
+
+    <div class="section-label">${t('家人名字', 'Family members')}</div>
+    <p class="hint">${t('中文名和英文名都要填，换语言时会用到。', 'Fill in both the Chinese and the English name — used when switching language.')}</p>
+    ${S.people.map((p) => `
+      <div class="set-row">
+        <input type="text" data-set="person-zh" data-id="${p.id}" value="${esc(p.zh)}" placeholder="中文" aria-label="中文">
+        <input type="text" data-set="person-en" data-id="${p.id}" value="${esc(p.en)}" placeholder="English" aria-label="English">
+        <button type="button" class="btn small danger" data-act="person-del" data-id="${p.id}" aria-label="${t('删除', 'Delete')}">✕</button>
+      </div>`).join('')}
+    <button type="button" class="btn small" data-act="person-add">${t('＋ 新增家人', '＋ Add family member')}</button>
+
+    <div class="section-label">${t('病种', 'Conditions')}</div>
+    ${S.conditions.map((c) => `
+      <div class="set-row">
+        <input type="color" data-set="cond-color" data-id="${c.id}" value="${esc(c.color)}" aria-label="${t('颜色', 'Colour')}">
+        <input type="text" data-set="cond-zh" data-id="${c.id}" value="${esc(c.zh)}" placeholder="中文" aria-label="中文">
+        <input type="text" data-set="cond-en" data-id="${c.id}" value="${esc(c.en)}" placeholder="English" aria-label="English">
+        <button type="button" class="btn small danger" data-act="cond-del" data-id="${c.id}" aria-label="${t('删除', 'Delete')}">✕</button>
+      </div>`).join('')}
+    <button type="button" class="btn small" data-act="cond-add">${t('＋ 新增病种', '＋ Add condition')}</button>
+
+    <div class="section-label">${t('检查项目', 'Test items')}</div>
+    <p class="hint">${t('名字、单位（例如 mmol/L）。正常范围在每一项的趋势图页面改。', 'Name and unit (e.g. mmol/L). Set the normal range on each item\'s chart page.')}</p>
+    ${S.tests.map((x) => `
+      <div class="set-row test-row">
+        <input type="text" data-set="test-zh" data-id="${x.id}" value="${esc(x.zh)}" placeholder="中文" aria-label="中文">
+        <input type="text" data-set="test-en" data-id="${x.id}" value="${esc(x.en)}" placeholder="English" aria-label="English">
+        <input type="text" data-set="test-unit" data-id="${x.id}" value="${esc(x.unit)}" placeholder="${t('单位', 'Unit')}" aria-label="${t('单位', 'Unit')}" class="unit">
+        <button type="button" class="btn small danger" data-act="test-del" data-id="${x.id}" aria-label="${t('删除', 'Delete')}">✕</button>
+      </div>`).join('')}
+    <button type="button" class="btn small" data-act="test-add">${t('＋ 新增检查项目', '＋ Add test item')}</button>
+
+    <div class="section-label">${t('资料', 'Data')}</div>
+    <p class="muted">${t('资料存在家里的 Google Sheet，全家同步。', 'Data is kept in the family Google Sheet and shared with everyone.')}<br>
+      ${t('最后同步：', 'Last synced: ')}${esc(fmtTime(ui.syncedAt))}</p>
+    <div class="btn-row">
+      <button type="button" class="btn" data-act="sync">${t('🔄 现在同步', '🔄 Sync now')}</button>
+      <button type="button" class="btn" data-act="export">${t('⬇️ 备份', '⬇️ Export backup')}</button>
+      <button type="button" class="btn" data-act="import">${t('⬆️ 还原', '⬆️ Restore backup')}</button>
+    </div>
+
+    <div class="section-label">${t('这部机', 'This phone')}</div>
+    <p class="muted">${t('登出后要重新输入 PIN。手机不见了，请到 Google Sheet 改 PIN。', 'After logging out you need the PIN again. Lost a phone? Change the PIN in the Google Sheet.')}</p>
+    <button type="button" class="btn danger" data-act="logout">${t('登出这部机', 'Log out this phone')}</button>
+    <input type="file" id="importFile" accept="application/json,.json" hidden>`;
+}
+
+/* ---------- forms ---------- */
+function openSheet(html, onSubmit) {
+  form.innerHTML = (ui.offline ? `<div class="banner" style="margin:-16px -16px 12px">📴 ${offlineMsg()}</div>` : '') + html;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const ok = await onSubmit(new FormData(form), e.submitter);
+    if (ok !== false) sheet.close();
+  };
+  sheet.showModal();
+}
+
+function options(list, selected) {
+  return list.map((o) => `<option value="${o.id}" ${o.id === selected ? 'selected' : ''}>${esc(nm(o))}</option>`).join('');
+}
+function datalist(id, values) {
+  return `<datalist id="${id}">${[...new Set(values.filter(Boolean))].map((v) => `<option value="${esc(v)}">`).join('')}</datalist>`;
+}
+const actions = (extra = '') => `
+  <div class="sheet-actions">
+    <button type="button" class="btn" data-act="close-sheet">${t('取消', 'Cancel')}</button>
+    ${extra}
+    <button type="submit" class="btn primary" value="save">${t('保存', 'Save')}</button>
+  </div>`;
+
+/** mode: 'add' | 'edit' | 'change' */
+function medForm(mode, m = {}) {
+  const titles = {
+    add: t('新增药物', 'Add medicine'),
+    edit: t('修改', 'Edit medicine'),
+    change: t('换药 / 改剂量', 'Change dose'),
+  };
+  const startDefault = mode === 'change' ? today() : (m.startDate || today());
+  const old = `${esc(m.name)} ${esc(m.strength)}`.trim();
+  openSheet(`
+    <h1>${titles[mode]}</h1>
+    ${mode === 'change' ? `<p class="hint">${t(`旧的「${old}」会移到用药历史。`, `The old "${old}" moves to medicine history.`)}</p>` : ''}
+    <div class="field"><label>${t('谁', 'Who')}</label><select name="personId">${options(S.people, m.personId || ui.person)}</select></div>
+    <div class="field"><label>${t('什么病', 'Condition')}</label><select name="conditionId">${options(S.conditions, m.conditionId)}</select></div>
+    <div class="field"><label>${t('药名', 'Medicine name')} *</label>
+      <input type="text" name="name" required value="${esc(m.name)}" placeholder="${t('照药盒上的名字，例如 Metformin', 'Name on the box, e.g. Metformin')}" list="dl-meds" autocapitalize="words">
+      ${datalist('dl-meds', S.meds.map((x) => x.name))}</div>
+    <div class="field"><label>${t('剂量', 'Strength')}</label><input type="text" name="strength" value="${esc(m.strength)}" placeholder="${t('例如 500mg', 'e.g. 500mg')}"></div>
+    <div class="field"><label>${t('每次吃多少', 'Amount each time')}</label><input type="text" name="amount" value="${esc(m.amount || t('1 粒', '1 tablet'))}" placeholder="${t('例如 1 粒 / 半粒', 'e.g. 1 tablet / half')}"></div>
+    <div class="field"><span class="label">${t('几时吃', 'When to take')}</span>
+      <div class="checks">${TIMES.map(([k, zh, en]) => `<label><input type="checkbox" name="times" value="${k}" ${(m.times || []).includes(k) ? 'checked' : ''}>${t(zh, en)}</label>`).join('')}</div></div>
+    <div class="field"><span class="label">${t('饭前饭后', 'Meals')}</span>
+      <div class="checks">${MEALS.map(([k, zh, en]) => `<label><input type="radio" name="meal" value="${k}" ${(m.meal || 'after') === k ? 'checked' : ''}>${t(zh, en)}</label>`).join('')}</div></div>
+    <div class="field"><label>${mode === 'change' ? t('新剂量开始日期', 'New dose starts on') : t('开始吃的日期', 'Started on')}</label><input type="date" name="startDate" value="${startDefault}" required></div>
+    ${mode === 'edit' && !isActive(m) ? `<div class="field"><label>${t('停药日期', 'Stopped on')}</label><input type="date" name="endDate" value="${esc(m.endDate)}"></div>` : ''}
+    <div class="field"><label>${t('备注', 'Notes')}</label><textarea name="notes" placeholder="${t('例如：血糖低过4就不要吃', 'e.g. Skip if blood sugar is below 4')}">${esc(m.notes)}</textarea></div>
+    ${actions(mode === 'edit' ? `<button type="button" class="btn danger" data-act="med-delete" data-id="${m.id}">${t('删除', 'Delete')}</button>` : '')}
+  `, async (fd) => {
+    const data = {
+      personId: fd.get('personId'),
+      conditionId: fd.get('conditionId'),
+      name: fd.get('name').trim(),
+      strength: fd.get('strength').trim(),
+      amount: fd.get('amount').trim(),
+      times: fd.getAll('times'),
+      meal: fd.get('meal'),
+      startDate: fd.get('startDate'),
+      notes: fd.get('notes').trim(),
+    };
+    ui.person = data.personId;
+    if (mode === 'edit') {
+      const endDate = fd.has('endDate') ? (fd.get('endDate') || m.endDate) : m.endDate;
+      return run([{ table: 'meds', row: { ...m, ...data, endDate } }]);
+    }
+    const ops = [];
+    if (mode === 'change') ops.push({ table: 'meds', row: { ...m, endDate: data.startDate, stopReason: 'changed' } });
+    ops.push({ table: 'meds', row: { id: uid(), ...data, endDate: '', stopReason: '', prevId: mode === 'change' ? m.id : '' } });
+    return run(ops);
+  });
+}
+
+function stopForm(m) {
+  const name = `<b>${esc(m.name)} ${esc(m.strength)}</b>`;
+  openSheet(`
+    <h1>${t('停药', 'Stop medicine')}</h1>
+    <p>${t(`${name} 会移到用药历史。`, `${name} will move to medicine history.`)}</p>
+    <div class="field"><label>${t('停药日期', 'Stopped on')}</label><input type="date" name="endDate" value="${today()}" required></div>
+    <div class="field"><label>${t('原因', 'Reason')}</label><input type="text" name="reason" placeholder="${t('例如：医生叫停', 'e.g. Doctor stopped it')}"></div>
+    ${actions()}
+  `, (fd) => run([{
+    table: 'meds',
+    row: { ...m, endDate: fd.get('endDate'), stopReason: fd.get('reason').trim() || 'stopped' },
+  }]));
+}
+
+function apptForm(a) {
+  const isNew = !a;
+  a = a || { personId: ui.person, conditionId: S.conditions[0]?.id, date: ui.day, time: '09:00' };
+  openSheet(`
+    <h1>${isNew ? t('新增预约', 'Add appointment') : t('预约', 'Appointment')}</h1>
+    <div class="field"><label>${t('谁', 'Who')}</label><select name="personId">${options(S.people, a.personId)}</select></div>
+    <div class="field"><label>${t('看什么病', 'Condition')}</label><select name="conditionId">${options(S.conditions, a.conditionId)}</select></div>
+    <div class="field"><label>${t('日期', 'Date')} *</label><input type="date" name="date" value="${esc(a.date)}" required></div>
+    <div class="field"><label>${t('时间', 'Time')}</label><input type="time" name="time" value="${esc(a.time)}"></div>
+    <div class="field"><label>${t('医院 / 诊所', 'Hospital / clinic')}</label>
+      <input type="text" name="place" value="${esc(a.place)}" list="dl-places" placeholder="${t('例如 HTAA', 'e.g. HTAA')}">${datalist('dl-places', S.appts.map((x) => x.place))}</div>
+    <div class="field"><label>${t('医生', 'Doctor')}</label>
+      <input type="text" name="doctor" value="${esc(a.doctor)}" list="dl-docs" placeholder="${t('例如 Dr. Lim', 'e.g. Dr. Lim')}">${datalist('dl-docs', S.appts.map((x) => x.doctor))}</div>
+    <div class="field"><label>${t('备注', 'Notes')}</label><textarea name="notes" placeholder="${t('例如：要空腹、带药、带报告', 'e.g. Fasting; bring medicines and reports')}">${esc(a.notes)}</textarea></div>
+    ${actions(isNew ? '' : `<button type="button" class="btn danger" data-act="appt-delete" data-id="${a.id}">${t('删除', 'Delete')}</button>`)}
+  `, async (fd) => {
+    const data = {
+      personId: fd.get('personId'), conditionId: fd.get('conditionId'), date: fd.get('date'), time: fd.get('time'),
+      place: fd.get('place').trim(), doctor: fd.get('doctor').trim(), notes: fd.get('notes').trim(),
+    };
+    ui.day = data.date;
+    ui.month = data.date.slice(0, 7);
+    return run([{ table: 'appts', row: isNew ? { id: uid(), ...data } : { ...a, ...data } }]);
+  });
+}
+
+/* ---------- test results (HbA1c, ALT, blood pressure…) ---------- */
+// A result's value is text: "7.2", or "130/80" for blood pressure (kind 'bp').
+const testOf = (id) => S.tests.find((x) => x.id === id) || { id, zh: '?', en: '?', unit: '', kind: 'num' };
+const nums = (r) => String(r.value).split('/').map((x) => parseFloat(x));
+const valueOk = (tst, v) => (tst.kind === 'bp' ? /^\d{2,3}\s*\/\s*\d{2,3}$/.test(v) : /^-?\d+(\.\d+)?$/.test(v));
+const tidy = (tst, v) => (tst.kind === 'bp' ? v.replace(/\s/g, '') : v);
+function resultsFor(pid, testId) {
+  return S.results.filter((r) => r.personId === pid && (!testId || r.testId === testId))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+}
+/** Outside the normal range the family copied from the lab report? (none set → never flagged) */
+function outOfRange(tst, r) {
+  const lo = parseFloat(tst.low); const hi = parseFloat(tst.high);
+  const v = nums(r)[0];
+  return (!Number.isNaN(lo) && v < lo) || (!Number.isNaN(hi) && v > hi);
+}
+function rangeText(tst) {
+  if (tst.low && tst.high) return `${tst.low} – ${tst.high}`;
+  if (tst.high) return `≤ ${tst.high}`;
+  if (tst.low) return `≥ ${tst.low}`;
+  return '';
+}
+function fmtMonth(s, lang = ui.lang) {
+  const [y, m] = s.split('-').map(Number);
+  return lang === 'en' ? `${MON_EN[m - 1]} ${y}` : `${y}年${m}月`;
+}
+
+// Chart colours (checked for colour-blind safety on the card colour). Blood pressure also uses
+// circle vs square points and end labels, so it never relies on colour alone.
+const SERIES = ['#2a8a5f', '#c2661a'];
+
+/**
+ * Trend chart as SVG. big=false → small line for the list; big=true → axes, labels and tap readout.
+ * Dates are spaced by real time, so a long gap between check-ups looks long.
+ */
+function chartSvg(tst, rows, { big = false } = {}) {
+  const W = 340; const H = big ? 210 : 64;
+  const pad = big ? { l: 40, r: 50, t: 14, b: 28 } : { l: 6, r: 10, t: 8, b: 8 };
+  const series = tst.kind === 'bp' ? [0, 1] : [0];
+  const pts = rows.map((r) => ({ r, x: new Date(r.date).getTime(), v: nums(r) }))
+    .filter((p) => series.every((i) => !Number.isNaN(p.v[i])));
+  if (!pts.length) return '';
+  const lo = parseFloat(tst.low); const hi = parseFloat(tst.high);
+  const all = pts.flatMap((p) => series.map((i) => p.v[i]));
+  if (!Number.isNaN(lo)) all.push(lo);
+  if (!Number.isNaN(hi)) all.push(hi);
+  let y0 = Math.min(...all); let y1 = Math.max(...all);
+  const span = y1 - y0 || Math.abs(y1) * 0.2 || 1;
+  y0 -= span * 0.15; y1 += span * 0.15;
+  const x0 = pts[0].x; const x1 = pts[pts.length - 1].x;
+  const X = (x) => (x1 === x0 ? (pad.l + W - pad.r) / 2 : pad.l + ((x - x0) / (x1 - x0)) * (W - pad.l - pad.r));
+  const Y = (v) => pad.t + (1 - (v - y0) / (y1 - y0)) * (H - pad.t - pad.b);
+  const f = (n) => Math.round(n * 10) / 10;
+  let svg = '';
+
+  // normal range from the lab report: a soft band
+  if (!Number.isNaN(lo) || !Number.isNaN(hi)) {
+    const top = Y(Number.isNaN(hi) ? y1 : hi); const bot = Y(Number.isNaN(lo) ? y0 : lo);
+    svg += `<rect x="${pad.l}" y="${f(top)}" width="${W - pad.l - pad.r}" height="${f(Math.max(bot - top, 1))}" class="ch-band"/>`;
+  }
+  if (big) {
+    // 3 recessive grid lines with values, first/last date under the axis
+    [y0 + (y1 - y0) * 0.1, (y0 + y1) / 2, y1 - (y1 - y0) * 0.1].forEach((v) => {
+      const yy = f(Y(v));
+      svg += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${yy}" y2="${yy}" class="ch-grid"/>
+        <text x="${pad.l - 6}" y="${yy + 4}" class="ch-axis" text-anchor="end">${+v.toFixed(v < 20 ? 1 : 0)}</text>`;
+    });
+    svg += `<text x="${pad.l}" y="${H - 6}" class="ch-axis">${fmtMonth(rows[0].date)}</text>`;
+    if (pts.length > 1) svg += `<text x="${W - pad.r}" y="${H - 6}" class="ch-axis" text-anchor="end">${fmtMonth(pts[pts.length - 1].r.date)}</text>`;
+  }
+  series.forEach((i) => {
+    const c = SERIES[i];
+    const d = pts.map((p, k) => `${k ? 'L' : 'M'}${f(X(p.x))},${f(Y(p.v[i]))}`).join(' ');
+    if (pts.length > 1) svg += `<path d="${d}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const shown = big ? pts : pts.slice(-1); // small chart: only the latest point
+    shown.forEach((p) => {
+      const cx = f(X(p.x)); const cy = f(Y(p.v[i]));
+      svg += i === 0
+        ? `<circle cx="${cx}" cy="${cy}" r="4.5" fill="${c}" class="ch-pt"/>`
+        : `<rect x="${cx - 4.5}" y="${cy - 4.5}" width="9" height="9" rx="1.5" fill="${c}" class="ch-pt"/>`;
+    });
+    if (big) { // direct label at the end of each line: latest value (+ which one, for blood pressure)
+      const last = pts[pts.length - 1];
+      const name = tst.kind === 'bp' ? (i === 0 ? t('上', 'Sys') : t('下', 'Dia')) + ' ' : '';
+      svg += `<text x="${f(X(last.x)) + 9}" y="${f(Y(last.v[i])) + 4}" class="ch-label">${name}${last.v[i]}</text>`;
+    }
+  });
+  if (big) svg += `<line class="ch-cross" x1="0" x2="0" y1="${pad.t}" y2="${H - pad.b}" visibility="hidden"/>`;
+  const data = big ? ` data-xs="${pts.map((p) => f(X(p.x))).join(',')}" data-ids="${pts.map((p) => p.r.id).join(',')}"` : '';
+  return `<svg class="chart ${big ? 'big' : 'spark'}" viewBox="0 0 ${W} ${H}" role="img"${data}
+    aria-label="${esc(nm(tst))} ${t('趋势图', 'trend chart')}">${svg}</svg>`;
+}
+
+/** Tap / drag on the big chart: line + readout of the nearest check-up. */
+function wireChart() {
+  const svg = $('svg.chart.big');
+  if (!svg) return;
+  const xs = svg.dataset.xs.split(',').map(Number);
+  const ids = svg.dataset.ids.split(',');
+  const cross = svg.querySelector('.ch-cross');
+  const show = (e) => {
+    const box = svg.getBoundingClientRect();
+    const x = ((e.clientX - box.left) / box.width) * 340;
+    let k = 0;
+    xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(xs[k] - x)) k = i; });
+    cross.setAttribute('x1', xs[k]); cross.setAttribute('x2', xs[k]); cross.setAttribute('visibility', 'visible');
+    const r = S.results.find((z) => z.id === ids[k]);
+    $('#chartReadout').innerHTML = `📍 ${fmtDate(r.date)}：<b>${esc(r.value)}</b> ${esc(testOf(r.testId).unit)}`;
+  };
+  svg.addEventListener('pointerdown', show);
+  svg.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'mouse') show(e); });
+}
+
+function change(rows) {
+  if (rows.length < 2) return '';
+  const a = nums(rows[rows.length - 2])[0]; const b = nums(rows[rows.length - 1])[0];
+  const d = Math.round((b - a) * 100) / 100;
+  if (!d) return `<span class="delta">${t('和上次一样', 'Same as last time')}</span>`;
+  return `<span class="delta">${t(`比上次 ${d > 0 ? '▲' : '▼'} ${Math.abs(d)}`, `${d > 0 ? '▲' : '▼'} ${Math.abs(d)} vs last time`)}</span>`;
+}
+const flag = () => `<span class="flag">⚠️ ${t('超出报告范围', 'Outside report range')}</span>`;
+
+function pageResults() {
+  const name = esc(nm(person(ui.person)));
+  const groups = S.tests.map((tst) => ({ tst, rows: resultsFor(ui.person, tst.id) })).filter((g) => g.rows.length);
+  view.innerHTML = `
+    <h1>${t(`${name}的检查报告`, `${name}'s test results`)}</h1>
+    <p class="muted">${t('照化验报告填。点一项看趋势图。', 'Copy from the lab report. Tap an item to see its trend.')}</p>
+    ${groups.length ? groups.map(({ tst, rows }) => {
+      const last = rows[rows.length - 1];
+      return `
+      <button type="button" class="card result-card" data-act="test-open" data-id="${tst.id}">
+        <div class="result-top">
+          <span class="result-name">${esc(nm(tst))}</span>
+          <span class="result-value">${esc(last.value)} <small>${esc(tst.unit)}</small></span>
+        </div>
+        <div class="result-sub">${[fmtDate(last.date), change(rows), outOfRange(tst, last) ? flag() : ''].filter(Boolean).join(' · ')}</div>
+        ${rows.length > 1 ? chartSvg(tst, rows) : ''}
+      </button>`;
+    }).join('')
+    : `<div class="empty">${t('还没有检查结果。<br>按右下角 ＋，照报告填。', 'No test results yet.<br>Tap ＋ and copy them from the lab report.')}</div>`}`;
+}
+
+function pageTest() {
+  const tst = testOf(routeArg());
+  const rows = resultsFor(ui.person, tst.id);
+  const range = rangeText(tst);
+  view.innerHTML = `
+    <p><a class="btn link" href="#results">${t('‹ 返回', '‹ Back')}</a></p>
+    <h1>${esc(nm(tst))} <small>${esc(tst.unit)}</small></h1>
+    <p class="muted">${esc(nm(person(ui.person)))}</p>
+    ${rows.length ? `
+      ${tst.kind === 'bp' ? `<div class="legend"><span><i class="lg-dot"></i>${t('上压（收缩压）', 'Systolic')}</span><span><i class="lg-sq"></i>${t('下压（舒张压）', 'Diastolic')}</span></div>` : ''}
+      ${chartSvg(tst, rows, { big: true })}
+      <div id="chartReadout" class="readout">${t('👆 点图看每次的数字', '👆 Tap the chart to see each result')}</div>` : ''}
+    <div class="range-row">
+      <span>${t('正常范围（照报告）', 'Normal range (from report)')}：<b>${range ? `${esc(range)} ${esc(tst.unit)}` : t('没填', 'not set')}</b></span>
+      <button type="button" class="btn small" data-act="test-range" data-id="${tst.id}">${t('修改', 'Edit')}</button>
+    </div>
+    <div class="section-label">${t('全部记录', 'All results')} (${rows.length})</div>
+    ${rows.length ? `<table class="result-table">
+      ${rows.slice().reverse().map((r) => `
+        <tr data-act="result-edit" data-id="${r.id}">
+          <td>${fmtDate(r.date)}${r.notes ? `<br><small>📝 ${esc(r.notes)}</small>` : ''}</td>
+          <td class="num">${esc(r.value)}${outOfRange(tst, r) ? ' ⚠️' : ''}</td>
+          <td class="edit">✏️</td>
+        </tr>`).join('')}
+    </table>` : `<div class="empty">${t('没有记录', 'No records')}</div>`}`;
+  wireChart();
+}
+
+/** New results: one form for a whole lab report (fill only what the report has). r = one result to edit. */
+function resultForm(r) {
+  const isNew = !r;
+  const only = route() === 'test' ? routeArg() : '';
+  const list = isNew ? S.tests.filter((x) => !only || x.id === only) : [testOf(r.testId)];
+  openSheet(`
+    <h1>${isNew ? t('新增检查结果', 'Add test results') : t('修改检查结果', 'Edit test result')}</h1>
+    ${isNew && !only ? `<p class="hint">${t('照报告填，没有的项目留空就好。', 'Fill in what the report has; leave the rest empty.')}</p>` : ''}
+    <div class="field"><label>${t('谁', 'Who')}</label><select name="personId">${options(S.people, r?.personId || ui.person)}</select></div>
+    <div class="field"><label>${t('检查日期', 'Test date')} *</label><input type="date" name="date" value="${esc(r?.date || today())}" required></div>
+    ${list.map((tst) => `
+      <div class="field result-field"><label for="v-${tst.id}">${esc(nm(tst))} <small>${esc(tst.unit)}</small></label>
+        <input id="v-${tst.id}" type="text" name="v-${tst.id}" value="${esc(r?.value)}"
+          inputmode="${tst.kind === 'bp' ? 'text' : 'decimal'}" placeholder="${tst.kind === 'bp' ? t('例如 130/80', 'e.g. 130/80') : ''}" autocomplete="off"></div>`).join('')}
+    <div class="field"><label>${t('备注', 'Notes')}</label><input type="text" name="notes" value="${esc(r?.notes)}" placeholder="${t('例如：空腹、HTAA 化验', 'e.g. fasting, HTAA lab')}"></div>
+    ${actions(isNew ? '' : `<button type="button" class="btn danger" data-act="result-delete" data-id="${r.id}">${t('删除', 'Delete')}</button>`)}
+  `, async (fd) => {
+    const base = { personId: fd.get('personId'), date: fd.get('date'), notes: fd.get('notes').trim() };
+    const ops = [];
+    for (const tst of list) {
+      const v = String(fd.get(`v-${tst.id}`) || '').trim();
+      if (!v) continue;
+      if (!valueOk(tst, v)) {
+        await tell(t(`「${nm(tst)}」的数字不对：${v}${tst.kind === 'bp' ? '\n血压请这样填：130/80' : ''}`,
+          `"${nm(tst)}" is not a valid number: ${v}${tst.kind === 'bp' ? '\nWrite blood pressure like 130/80' : ''}`));
+        return false;
+      }
+      ops.push({ table: 'results', row: { ...(r || { id: uid(), testId: tst.id }), ...base, value: tidy(tst, v) } });
+    }
+    if (!ops.length) { await tell(t('最少要填一个数字。', 'Fill in at least one result.')); return false; }
+    ui.person = base.personId;
+    return run(ops);
+  });
+}
+
+function rangeForm(tst) {
+  openSheet(`
+    <h1>${t('正常范围', 'Normal range')} <small>${esc(nm(tst))}</small></h1>
+    <p class="hint">${t('照化验报告上印的「参考范围 / Reference range」填。不知道就留空。', 'Copy the "reference range" printed on the lab report. Leave empty if unsure.')}
+      ${tst.kind === 'bp' ? `<br>${t('血压只看上压（收缩压）。', 'For blood pressure this is the systolic (top) number.')}` : ''}</p>
+    <div class="field"><label>${t('最低', 'Lowest')} <small>${esc(tst.unit)}</small></label><input type="text" name="low" inputmode="decimal" value="${esc(tst.low)}"></div>
+    <div class="field"><label>${t('最高', 'Highest')} <small>${esc(tst.unit)}</small></label><input type="text" name="high" inputmode="decimal" value="${esc(tst.high)}"></div>
+    ${actions()}
+  `, async (fd) => {
+    const low = fd.get('low').trim(); const high = fd.get('high').trim();
+    if ([low, high].some((v) => v && Number.isNaN(Number(v)))) { await tell(t('请填数字。', 'Please enter numbers.')); return false; }
+    return run([{ table: 'tests', row: { ...tst, low, high } }]);
+  });
+}
+
+/* ---------- show doctor (always in English: it is for the doctor) ---------- */
+function showDoctor() {
+  const p = person(ui.person);
+  const groups = activeMedsByCondition(ui.person);
+  const dv = $('#doctorView');
+  dv.innerHTML = `
+    <button type="button" class="btn close" data-act="doctor-close">${t('✕ 关闭', '✕ Close')}</button>
+    <h1>${esc(nm(p, 'en'))}</h1>
+    <div class="meta">Current medication<br>As of ${fmtDate(today(), 'en')}</div>
+    <table>
+      ${groups.map(({ c, meds }) => `
+        <tr><th colspan="2">${esc(nm(c, 'en'))}</th></tr>
+        ${meds.map((m) => `
+          <tr>
+            <td class="drug">${esc(m.name)}<br>${esc(m.strength)}</td>
+            <td>${esc(m.amount)}<br>${esc(timesText(m, 'en'))}<br>${esc(mealText(m, 'en'))}
+              <br><small>Since ${fmtDate(m.startDate, 'en')}</small>${m.notes ? `<br><small>${esc(m.notes)}</small>` : ''}</td>
+          </tr>`).join('')}`).join('')}
+    </table>
+    ${doctorResults()}`;
+  dv.hidden = false;
+  history.pushState({ doctor: true }, '');
+}
+/** Latest result of each test, with the one before it, for the doctor. */
+function doctorResults() {
+  const rows = S.tests.map((tst) => ({ tst, rs: resultsFor(ui.person, tst.id) })).filter((g) => g.rs.length);
+  if (!rows.length) return '';
+  return `
+    <div class="meta" style="margin-top:22px">Recent test results</div>
+    <table>
+      <tr><th>Test</th><th>Latest</th><th>Previous</th></tr>
+      ${rows.map(({ tst, rs }) => {
+        const a = rs[rs.length - 1]; const b = rs[rs.length - 2];
+        return `<tr>
+          <td class="drug">${esc(nm(tst, 'en'))}<br><small>${esc(tst.unit)}</small></td>
+          <td><b>${esc(a.value)}</b><br><small>${fmtDate(a.date, 'en')}</small></td>
+          <td>${b ? `${esc(b.value)}<br><small>${fmtDate(b.date, 'en')}</small>` : '—'}</td>
+        </tr>`;
+      }).join('')}
+    </table>`;
+}
+function closeDoctor() { $('#doctorView').hidden = true; }
+window.addEventListener('popstate', () => { if (!$('#doctorView').hidden) closeDoctor(); });
+
+/* ---------- events ---------- */
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-act], [data-person], [data-lang]');
+  if (!el) return;
+
+  if (el.dataset.lang) return setLang(el.dataset.lang);
+
+  if (el.dataset.person) {
+    if (el.dataset.person === 'all') ui.all = true;
+    else { ui.person = el.dataset.person; ui.all = false; }
+    localStorage.setItem('fh.person', ui.person);
+    localStorage.setItem('fh.all', ui.all ? '1' : '0');
+    closeDrawer();
+    return render();
+  }
+
+  const id = el.dataset.id;
+  const med = () => S.meds.find((m) => m.id === id);
+  const appt = () => S.appts.find((a) => a.id === id);
+
+  switch (el.dataset.act) {
+    case 'close-sheet': sheet.close(); break;
+    case 'doctor': showDoctor(); break;
+    case 'doctor-close': history.back(); closeDoctor(); break;
+    case 'med-edit': medForm('edit', med()); break;
+    case 'med-change': medForm('change', med()); break;
+    case 'med-stop': stopForm(med()); break;
+    case 'med-delete':
+      if (await ask(t('确定删除这个记录？\n只在打错时用。停药请按「停药」。', 'Delete this record?\nOnly for mistakes. To stop a medicine, use "Stop".'), { ok: t('删除', 'Delete'), danger: true })) {
+        if (await run([{ table: 'meds', id, del: true }])) sheet.close();
+      }
+      break;
+    case 'appt-edit': apptForm(appt()); break;
+    case 'appt-delete':
+      if (await ask(t('确定删除这个预约？', 'Delete this appointment?'), { ok: t('删除', 'Delete'), danger: true })) {
+        if (await run([{ table: 'appts', id, del: true }])) sheet.close();
+      }
+      break;
+    case 'day': ui.day = el.dataset.day; render(); break;
+    case 'month': {
+      const [y, m] = ui.month.split('-').map(Number);
+      ui.month = ymd(new Date(y, m - 1 + Number(el.dataset.step), 1)).slice(0, 7);
+      render(); break;
+    }
+    case 'today': ui.day = today(); ui.month = ui.day.slice(0, 7); render(); break;
+    case 'quick': ui.query = el.dataset.q; pageSearch(); break;
+    case 'person-add': {
+      const pid = uid();
+      closeDrawer();
+      if (route() !== 'settings') { location.hash = '#settings'; await new Promise((r) => setTimeout(r)); } // let the page switch first
+      if (await run([{ table: 'people', row: { id: pid, zh: '', en: '' } }])) {
+        render();
+        $(`[data-set="person-zh"][data-id="${pid}"]`)?.focus(); // ready to type the name
+      }
+      break;
+    }
+    case 'person-del': {
+      const name = nm(person(id)) || t('这个人', 'this person');
+      const used = S.meds.some((m) => m.personId === id) || S.appts.some((a) => a.personId === id);
+      if (S.people.length <= 1) await tell(t('最少要有一个家人。', 'There must be at least one family member.'));
+      else if (used) await tell(t(`「${name}」还有药物或预约，不能删除。\n要先删掉这些记录。`, `"${name}" still has medicines or appointments, so they can't be deleted.\nDelete those records first.`));
+      else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true })) await run([{ table: 'people', id, del: true }]);
+      break;
+    }
+    case 'test-open': location.hash = `#test/${encodeURIComponent(id)}`; break;
+    case 'test-range': rangeForm(testOf(id)); break;
+    case 'result-edit': resultForm(S.results.find((r) => r.id === id)); break;
+    case 'result-delete':
+      if (await ask(t('确定删除这个检查结果？', 'Delete this test result?'), { ok: t('删除', 'Delete'), danger: true })) {
+        if (await run([{ table: 'results', id, del: true }])) sheet.close();
+      }
+      break;
+    case 'test-add':
+      await run([{ table: 'tests', row: { id: uid(), zh: '新检查', en: 'New test', unit: '', kind: 'num', low: '', high: '' } }]); break;
+    case 'test-del': {
+      const name = nm(testOf(id));
+      if (S.results.some((r) => r.testId === id)) await tell(t(`「${name}」还有检查结果，不能删除。`, `"${name}" still has results, so it can't be deleted.`));
+      else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true })) await run([{ table: 'tests', id, del: true }]);
+      break;
+    }
+    case 'cond-add':
+      await run([{ table: 'conditions', row: { id: uid(), zh: '新病种', en: 'New condition', color: '#5b6bbf' } }]); break;
+    case 'cond-del': {
+      const used = S.meds.some((m) => m.conditionId === id) || S.appts.some((a) => a.conditionId === id);
+      const name = nm(cond(id));
+      if (used) await tell(t('这个病种还有药物或预约，不能删除。', 'This condition still has medicines or appointments, so it can\'t be deleted.'));
+      else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true })) await run([{ table: 'conditions', id, del: true }]);
+      break;
+    }
+    case 'sync':
+      setBusy(true, t('同步中…', 'Syncing…'));
+      await refresh();
+      setBusy(false);
+      if (!ui.offline) showToast(t('✅ 已同步', '✅ Synced'));
+      break;
+    case 'export': exportData(); break;
+    case 'import':
+      if (ui.offline) await tell(offlineMsg());
+      else $('#importFile').click();
+      break;
+    case 'logout':
+      if (await ask(t('登出这部机？\n要重新输入 PIN 才能再用。', 'Log out this phone?\nYou will need the PIN to use it again.'), { ok: t('登出', 'Log out'), danger: true })) {
+        forget(); S = null; view.innerHTML = ''; showPin();
+      }
+      break;
+  }
+});
+
+document.addEventListener('change', async (e) => {
+  const el = e.target;
+  if (el.id === 'importFile' && el.files[0]) {
+    try {
+      const data = JSON.parse(await el.files[0].text());
+      if (!Array.isArray(data.meds) || !Array.isArray(data.appts)) throw new Error('bad file');
+      el.value = '';
+      if (await ask(t('用这个备份取代 Google Sheet 里全家的资料？', 'Replace the whole family\'s data in the Google Sheet with this backup?'), { ok: t('取代', 'Replace'), danger: true })) {
+        setBusy(true);
+        try { S = await replaceAll(data); ui.syncedAt = new Date().toISOString(); render(); showToast(t('✅ 已还原', '✅ Restored')); }
+        catch (err) { await handleError(err); }
+        finally { setBusy(false); }
+      }
+    } catch { el.value = ''; await tell(t('文件不对', 'This is not a valid backup file')); }
+    return;
+  }
+  const kind = el.dataset.set;
+  if (!kind) return;
+  const v = el.value.trim();
+  let op;
+  if (kind.startsWith('person-')) {
+    const p = S.people.find((x) => x.id === el.dataset.id);
+    op = { table: 'people', row: { ...p, [kind === 'person-zh' ? 'zh' : 'en']: v } };
+  } else if (kind.startsWith('test-')) {
+    const x = S.tests.find((z) => z.id === el.dataset.id);
+    op = { table: 'tests', row: { ...x, [kind.slice(5)]: v } };
+  } else {
+    const c = S.conditions.find((x) => x.id === el.dataset.id);
+    op = { table: 'conditions', row: { ...c, [{ 'cond-zh': 'zh', 'cond-en': 'en', 'cond-color': 'color' }[kind]]: v } };
+  }
+  // No redraw — redrawing here would swallow a click on a button (e.g. ✕) right after typing.
+  if (!(await run([op], { rerender: false }))) render(); // offline: put the old value back
+});
+
+function exportData() {
+  const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `family-health-backup-${today()}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+$('#fab').addEventListener('click', () => {
+  const r = route();
+  if (r === 'meds') medForm('add');
+  else if (r === 'results' || r === 'test') resultForm(null);
+  else apptForm(null);
+});
+window.addEventListener('hashchange', render);
+
+// Get family members' changes when the app comes back to the screen.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && S && getPin()) refresh();
+});
+window.addEventListener('online', () => { if (S && getPin()) refresh(); });
+
+/* ---------- start ---------- */
+let started = false;
+function start() {
+  render();
+  if (started) return;
+  started = true;
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
+applyStatic();
+localStorage.removeItem('familyHealth.v1'); // Stage 1 demo data
+if (!getPin()) {
+  showPin();
+} else {
+  const c = cached();
+  if (c) { S = c.state; ui.syncedAt = c.syncedAt; start(); }
+  refresh().then(() => { if (S) start(); });
+}

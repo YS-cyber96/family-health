@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f4d3a">
+  <title>家庭健康</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <!-- Text here is filled in by app.js from data-zh / data-en, in the language chosen on this phone. -->
+  <header class="top">
+    <button id="menuBtn" class="menu-btn" type="button" data-zh-label="选择家人和语言" data-en-label="Choose person and language" aria-expanded="false" aria-controls="drawer">☰</button>
+    <div class="who">
+      <div id="whoName" class="who-name"></div>
+      <div class="brand" data-zh="家庭健康" data-en="Family Health"></div>
+    </div>
+  </header>
+
+  <div id="drawer" class="drawer" hidden>
+    <nav class="drawer-panel" data-zh-label="选择家人" data-en-label="Choose person">
+      <div class="drawer-title" data-zh="选择家人" data-en="Choose person"></div>
+      <div id="personList"></div>
+      <div class="drawer-title drawer-lang" data-zh="语言" data-en="Language"></div>
+      <div id="drawerLang"></div>
+    </nav>
+  </div>
+
+  <div id="statusBanner" class="banner" hidden>
+    <span></span>
+    <button type="button" class="btn small" data-act="sync" data-zh="🔄 再试" data-en="🔄 Retry"></button>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <main id="view"></main>
+
+  <button id="fab" class="fab" type="button" data-zh-label="新增" data-en-label="Add">＋</button>
+
+  <nav class="tabs">
+    <a href="#meds" data-tab="meds"><span>💊</span><b data-zh="药物" data-en="Meds"></b></a>
+    <a href="#calendar" data-tab="calendar"><span>📅</span><b data-zh="预约" data-en="Calendar"></b></a>
+    <a href="#results" data-tab="results"><span>📈</span><b data-zh="报告" data-en="Results"></b></a>
+    <a href="#search" data-tab="search"><span>🔍</span><b data-zh="搜索" data-en="Search"></b></a>
+    <a href="#settings" data-tab="settings"><span>⚙️</span><b data-zh="设定" data-en="Settings"></b></a>
+  </nav>
+
+  <dialog id="sheet"><form id="sheetForm"></form></dialog>
+  <dialog id="ask" class="ask">
+    <div id="askBody"></div>
+    <div class="sheet-actions">
+      <button type="button" class="btn" id="askNo"></button>
+      <button type="button" class="btn primary" id="askYes"></button>
+    </div>
+  </dialog>
+  <div id="doctorView" class="doctor" hidden></div>
+
+  <div id="pinView" class="pin" hidden>
+    <div class="lang-toggle pin-lang">
+      <button type="button" data-lang="zh">中文</button>
+      <button type="button" data-lang="en">EN</button>
+    </div>
+    <form id="pinForm" autocomplete="off">
+      <div class="pin-logo">🩺</div>
+      <h1 data-zh="家庭健康" data-en="Family Health"></h1>
+      <p data-zh="输入家庭 PIN（6 位数字）" data-en="Enter the 6-digit family PIN"></p>
+      <input id="pinInput" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN">
+      <p id="pinMsg" class="pin-msg" role="alert"></p>
+      <button class="btn primary" type="submit" data-zh="进入" data-en="Enter"></button>
+    </form>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
