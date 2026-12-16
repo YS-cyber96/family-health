@@ -24,6 +24,8 @@ const form = $('#sheetForm');
 /* ---------- language: one at a time ---------- */
 const t = (zh, en) => (ui.lang === 'en' ? en : zh);
 /** Name of a person / condition in the chosen language (falls back to the other one if empty). */
+/** The name as typed (no "Unnamed" fallback), for the Settings boxes. */
+const rawName = (o) => (ui.lang === 'en' ? (o.en || o.zh) : (o.zh || o.en)) || '';
 const nm = (o, lang = ui.lang) => (lang === 'en' ? (o.en || o.zh) : (o.zh || o.en)) || (lang === 'en' ? 'Unnamed' : '未命名');
 
 const WD = '日一二三四五六';
@@ -534,11 +536,9 @@ function pageSettings() {
     ${langToggle()}
 
     <div class="section-label">${t('家人名字', 'Family members')}</div>
-    <p class="hint">${t('中文名和英文名都要填，换语言时会用到。', 'Fill in both the Chinese and the English name — used when switching language.')}</p>
     ${S.people.map((p) => `
       <div class="set-row">
-        <input type="text" data-set="person-zh" data-id="${p.id}" value="${esc(p.zh)}" placeholder="中文" aria-label="中文">
-        <input type="text" data-set="person-en" data-id="${p.id}" value="${esc(p.en)}" placeholder="English" aria-label="English">
+        <input type="text" data-set="person-name" data-id="${p.id}" value="${esc(rawName(p))}" placeholder="${t('名字，例如 妈妈', 'Name, e.g. Mama')}" aria-label="${t('名字', 'Name')}">
         <button type="button" class="btn small danger" data-act="person-del" data-id="${p.id}" aria-label="${t('删除', 'Delete')}">✕</button>
       </div>`).join('')}
     <button type="button" class="btn small" data-act="person-add">${t('＋ 新增家人', '＋ Add family member')}</button>
@@ -547,8 +547,7 @@ function pageSettings() {
     ${S.conditions.map((c) => `
       <div class="set-row">
         <input type="color" data-set="cond-color" data-id="${c.id}" value="${esc(c.color)}" aria-label="${t('颜色', 'Colour')}">
-        <input type="text" data-set="cond-zh" data-id="${c.id}" value="${esc(c.zh)}" placeholder="中文" aria-label="中文">
-        <input type="text" data-set="cond-en" data-id="${c.id}" value="${esc(c.en)}" placeholder="English" aria-label="English">
+        <input type="text" data-set="cond-name" data-id="${c.id}" value="${esc(rawName(c))}" placeholder="${t('病名，例如 高血压', 'e.g. High blood pressure')}" aria-label="${t('病名', 'Condition')}">
         <button type="button" class="btn small danger" data-act="cond-del" data-id="${c.id}" aria-label="${t('删除', 'Delete')}">✕</button>
       </div>`).join('')}
     <button type="button" class="btn small" data-act="cond-add">${t('＋ 新增病种', '＋ Add condition')}</button>
@@ -1002,7 +1001,7 @@ document.addEventListener('click', async (e) => {
       if (route() !== 'settings') { location.hash = '#settings'; await new Promise((r) => setTimeout(r)); } // let the page switch first
       if (await run([{ table: 'people', row: { id: pid, zh: '', en: '' } }])) {
         render();
-        $(`[data-set="person-zh"][data-id="${pid}"]`)?.focus(); // ready to type the name
+        $(`[data-set="person-name"][data-id="${pid}"]`)?.focus(); // ready to type the name
       }
       break;
     }
@@ -1031,7 +1030,7 @@ document.addEventListener('click', async (e) => {
       break;
     }
     case 'cond-add':
-      await run([{ table: 'conditions', row: { id: uid(), zh: '新病种', en: 'New condition', color: '#5b6bbf' } }]); break;
+      await run([{ table: 'conditions', row: { id: uid(), zh: t('新病种', 'New condition'), en: t('新病种', 'New condition'), color: '#5b6bbf' } }]); break;
     case 'cond-del': {
       const used = S.meds.some((m) => m.conditionId === id) || S.appts.some((a) => a.conditionId === id);
       const name = nm(cond(id));
@@ -1080,13 +1079,13 @@ document.addEventListener('change', async (e) => {
   let op;
   if (kind.startsWith('person-')) {
     const p = S.people.find((x) => x.id === el.dataset.id);
-    op = { table: 'people', row: { ...p, [kind === 'person-zh' ? 'zh' : 'en']: v } };
+    op = { table: 'people', row: { ...p, zh: v, en: v } }; // one name, shown in both languages
   } else if (kind.startsWith('test-')) {
     const x = S.tests.find((z) => z.id === el.dataset.id);
     op = { table: 'tests', row: { ...x, [kind.slice(5)]: v } };
   } else {
     const c = S.conditions.find((x) => x.id === el.dataset.id);
-    op = { table: 'conditions', row: { ...c, [{ 'cond-zh': 'zh', 'cond-en': 'en', 'cond-color': 'color' }[kind]]: v } };
+    op = { table: 'conditions', row: kind === 'cond-color' ? { ...c, color: v } : { ...c, zh: v, en: v } };
   }
   // No redraw — redrawing here would swallow a click on a button (e.g. ✕) right after typing.
   if (!(await run([op], { rerender: false }))) render(); // offline: put the old value back
