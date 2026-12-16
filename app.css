@@ -292,3 +292,26 @@ button:active, .btn:active { transform: scale(.96); }
 .cal-grid { touch-action: pan-y; }
 @media (prefers-reduced-motion: reduce) { button, .btn, .tabs a, .card { transition: none; } }
 .version { margin-top: 26px; text-align: center; color: var(--muted); font-size: .85rem; }
+
+/* ⚙️ settings button, top right */
+.who { flex: 1; min-width: 0; }
+.gear-btn {
+  width: 52px; height: 52px; flex: none; border-radius: 12px; border: 2px solid rgba(255,255,255,.35);
+  display: grid; place-items: center; font-size: 1.5rem; text-decoration: none;
+}
+.gear-btn.on { background: var(--beige); border-color: var(--beige); }
+/* search box on the calendar page */
+.cal-search { position: relative; margin-bottom: 12px; }
+.cal-search .search-box { padding-right: 52px; margin: 0; }
+.cal-search .clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px;
+  border: 0; border-radius: 50%; background: var(--beige-2); font-size: 1.1rem; cursor: pointer; }
+/* daily log */
+.log-add { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 6px; }
+.log-add .btn { min-height: 64px; font-size: 1.15rem; }
+.log-latest { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.log-latest b { font-size: 1.9rem; }
+.seg { display: inline-flex; border: 2px solid var(--green); border-radius: 12px; overflow: hidden; margin: 6px 0; }
+.seg button { border: 0; background: #fff; color: var(--green); font-weight: 800; padding: 8px 14px; min-height: 44px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--green); color: #fff; }
+.log-section { margin-top: 18px; padding-top: 6px; border-top: 2px solid var(--line); }
+.tag { display: inline-block; font-size: .85rem; padding: 1px 8px; border-radius: 10px; background: var(--beige-2); margin-left: 6px; }

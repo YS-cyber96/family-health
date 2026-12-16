@@ -36,6 +36,8 @@ var TABLES = {
   // Test items (HbA1c, ALT…). kind 'bp' = two numbers "130/80". low/high = normal range copied from the lab report (optional).
   tests: { sheet: 'Tests', cols: ['id', 'zh', 'en', 'unit', 'kind', 'low', 'high'] },
   results: { sheet: 'Results', cols: ['id', 'personId', 'testId', 'date', 'value', 'notes', 'updatedAt'] },
+  // Home readings: kind 'glucose' (tag fasting | after | bedtime | other) or 'weight'.
+  logs: { sheet: 'Logs', cols: ['id', 'personId', 'kind', 'date', 'time', 'tag', 'value', 'notes', 'updatedAt'] },
 };
 
 var DEFAULTS = {
@@ -149,7 +151,7 @@ function sheet_(t) {
   return ss.getSheetByName(TABLES[t].sheet) || ss.insertSheet(TABLES[t].sheet);
 }
 
-var SCHEMA = '3';
+var SCHEMA = '4';
 
 /** Creates missing tabs / updates headers. Runs its checks only once per schema version (keeps reads fast). */
 function setup_() {
@@ -218,13 +220,15 @@ function clean_(t, row) {
   if (!/^[\w-]{1,40}$/.test(o.id)) throw new Error('Bad id');
   if (t === 'appts' && !/^\d{4}-\d{2}-\d{2}$/.test(o.date)) throw new Error('Bad date');
   if (t === 'appts' && o.time && !/^\d{2}:\d{2}$/.test(o.time)) throw new Error('Bad time');
-  if (t === 'results' && !/^\d{4}-\d{2}-\d{2}$/.test(o.date)) throw new Error('Bad date');
+  if ((t === 'results' || t === 'logs') && !/^\d{4}-\d{2}-\d{2}$/.test(o.date)) throw new Error('Bad date');
+  if (t === 'logs' && o.time && !/^\d{2}:\d{2}$/.test(o.time)) throw new Error('Bad time');
+  if (t === 'logs' && o.kind !== 'glucose' && o.kind !== 'weight') throw new Error('Bad kind');
   return o;
 }
 
 function toClient_(db) {
   return {
-    version: 3,
+    version: 4,
     people: db.people,
     conditions: db.conditions,
     meds: db.meds.map(function (m) {
@@ -237,6 +241,7 @@ function toClient_(db) {
     appts: db.appts,
     tests: db.tests,
     results: db.results,
+    logs: db.logs,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -265,7 +270,7 @@ function apply_(ops) {
       if (di < 0) return;
       if (t === 'conditions' || t === 'people' || t === 'tests') {
         var key = { conditions: 'conditionId', people: 'personId', tests: 'testId' }[t];
-        var used = db.meds.concat(db.appts, db.results).some(function (r) { return r[key] === op.id; });
+        var used = db.meds.concat(db.appts, db.results, db.logs).some(function (r) { return r[key] === op.id; });
         if (used) throw new Error('还在使用中，不能删除。Still in use.');
         if (t === 'people' && rows.length <= 1) throw new Error('最少要有一个家人。At least one person.');
       }

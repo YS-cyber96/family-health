@@ -31,6 +31,7 @@ const COLS = {
   appts: ['id', 'personId', 'conditionId', 'date', 'time', 'place', 'doctor', 'notes', 'eventId', 'calSync', 'updatedAt'],
   tests: ['id', 'zh', 'en', 'unit', 'kind', 'low', 'high'],
   results: ['id', 'personId', 'testId', 'date', 'value', 'notes', 'updatedAt'],
+  logs: ['id', 'personId', 'kind', 'date', 'time', 'tag', 'value', 'notes', 'updatedAt'],
 };
 const DEFAULTS = {
   people: [{ id: 'p1', zh: '爸爸', en: 'Papa' }],
@@ -52,6 +53,7 @@ const DEFAULTS = {
     { id: 't-wt', zh: '体重', en: 'Weight', unit: 'kg', kind: 'num', low: '', high: '' },
   ],
   results: [],
+  logs: [],
 };
 let offline = false;
 let fails = 0;
@@ -74,18 +76,19 @@ function clean(t, row) {
     o[c] = v == null ? '' : String(v).slice(0, 1000).trim();
   }
   if (!/^[\w-]{1,40}$/.test(o.id)) throw new Error('Bad id');
-  if ((t === 'appts' || t === 'results') && !/^\d{4}-\d{2}-\d{2}$/.test(o.date)) throw new Error('Bad date');
+  if ((t === 'appts' || t === 'results' || t === 'logs') && !/^\d{4}-\d{2}-\d{2}$/.test(o.date)) throw new Error('Bad date');
   return o;
 }
 function toClient(db) {
   return {
-    version: 3,
+    version: 4,
     people: db.people,
     conditions: db.conditions,
     meds: db.meds.map((m) => ({ ...m, times: m.times ? m.times.split(',') : [], endDate: m.endDate || null })),
     appts: db.appts,
     tests: db.tests,
     results: db.results,
+    logs: db.logs,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -108,7 +111,7 @@ function apply(db, ops) {
       if (i < 0) continue;
       if (t === 'conditions' || t === 'people' || t === 'tests') {
         const key = { conditions: 'conditionId', people: 'personId', tests: 'testId' }[t];
-        if ([...db.meds, ...db.appts, ...db.results].some((r) => r[key] === op.id)) throw new Error('还在使用中，不能删除。Still in use.');
+        if ([...db.meds, ...db.appts, ...db.results, ...db.logs].some((r) => r[key] === op.id)) throw new Error('还在使用中，不能删除。Still in use.');
         if (t === 'people' && rows.length <= 1) throw new Error('最少要有一个家人。At least one person.');
       }
       if (t === 'appts') delete calendar[rows[i].eventId]; // (real server queues this for syncCalendar)

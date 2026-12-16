@@ -14,6 +14,7 @@ const ui = {
   month: today().slice(0, 7),
   day: today(),
   query: '',
+  glucoseTag: '',                        // chart filter on the Log page: '' = automatic
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -311,7 +312,7 @@ $('#pinForm').addEventListener('submit', async (e) => {
 /* ---------- top bar + ☰ menu ---------- */
 // Header shows whose data is on screen; the ☰ menu (top-left) switches person and language.
 function renderPersonBar(tab) {
-  const allowAll = tab === 'calendar' || tab === 'search';
+  const allowAll = tab === 'calendar';
   const sel = allowAll && ui.all ? 'all' : ui.person;
   $('#whoName').textContent = tab === 'settings' ? t('设定', 'Settings')
     : sel === 'all' ? t('全家', 'Everyone')
@@ -320,7 +321,7 @@ function renderPersonBar(tab) {
     `<button type="button" data-person="${x.id}" aria-pressed="${sel === x.id}">${esc(nm(x))}</button>`);
   btns.push(allowAll
     ? `<button type="button" data-person="all" aria-pressed="${sel === 'all'}">${t('全家', 'Everyone')}</button>`
-    : `<p class="drawer-hint">${t('「全家」可以在 📅 预约和 🔍 搜索页选。', '"Everyone" is on the 📅 Appointments and 🔍 Search pages.')}</p>`);
+    : `<p class="drawer-hint">${t('「全家」可以在 📅 预约页选。', '"Everyone" is on the 📅 Calendar page.')}</p>`);
   btns.push(`<button type="button" class="drawer-add" data-act="person-add">${t('＋ 新增家人', '＋ Add family member')}</button>`);
   $('#personList').innerHTML = btns.join('');
   $('#drawerLang').innerHTML = langToggle();
@@ -338,14 +339,15 @@ function closeDrawer() {
 $('#menuBtn').addEventListener('click', () => ($('#drawer').hidden ? openDrawer() : closeDrawer()));
 $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); }); // tap outside
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#drawer').hidden) closeDrawer(); });
-const showsAll = () => ui.all && (route() === 'calendar' || route() === 'search');
+const showsAll = () => ui.all && route() === 'calendar';
 const forPerson = (x) => showsAll() || x.personId === ui.person;
 
 /* ---------- pages ---------- */
-// Pages: #meds #history #calendar #results #test/<testId> #search #settings
+// Pages: #meds #history #calendar (with search) #results #test/<testId> #log #settings
 function route() {
   const r = location.hash.slice(1).split('/')[0] || 'meds';
-  return ['meds', 'history', 'calendar', 'results', 'test', 'search', 'settings'].includes(r) ? r : 'meds';
+  if (r === 'search') return 'calendar'; // search moved into the calendar page
+  return ['meds', 'history', 'calendar', 'results', 'test', 'log', 'settings'].includes(r) ? r : 'meds';
 }
 const routeArg = () => decodeURIComponent(location.hash.split('/')[1] || '');
 
@@ -353,15 +355,17 @@ function render() {
   if (!S) return;
   S.tests ||= []; // copies saved before test results existed
   S.results ||= [];
+  S.logs ||= [];
   if (!S.people.some((p) => p.id === ui.person)) ui.person = S.people[0]?.id;
   const r = route();
   const tab = { history: 'meds', test: 'results' }[r] || r;
   document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   renderPersonBar(r);
-  $('#fab').hidden = r === 'settings' || r === 'history';
+  $('#gearBtn').classList.toggle('on', r === 'settings');
+  $('#fab').hidden = r === 'settings' || r === 'history' || r === 'log';
   ({
     meds: pageMeds, history: pageHistory, calendar: pageCalendar, results: pageResults, test: pageTest,
-    search: pageSearch, settings: pageSettings,
+    log: pageLog, settings: pageSettings,
   })[r]();
 }
 
@@ -445,6 +449,23 @@ function apptCard(a, { showDate = true } = {}) {
 }
 
 function pageCalendar() {
+  view.innerHTML = `
+    <div class="cal-search">
+      <input class="search-box" id="q" type="search" placeholder="${t('🔍 搜索：糖尿 / Dr. Lim / 药名', '🔍 Search: diabetes / Dr. Lim / medicine')}" value="${esc(ui.query)}" autocomplete="off">
+      <button type="button" class="clear" data-act="clear-search" aria-label="${t('清除', 'Clear')}" ${ui.query ? '' : 'hidden'}>✕</button>
+    </div>
+    <div id="calBody"></div>`;
+  const q = $('#q');
+  q.addEventListener('input', () => {
+    const had = !!ui.query.trim();
+    ui.query = q.value;
+    $('[data-act="clear-search"]').hidden = !q.value;
+    if (had !== !!ui.query.trim()) calBody(); else if (had) renderResults();
+  });
+  calBody();
+}
+function calBody() {
+  if (ui.query.trim()) return renderResults();
   const [y, m] = ui.month.split('-').map(Number);
   const first = new Date(y, m - 1, 1);
   const days = new Date(y, m, 0).getDate();
@@ -464,8 +485,9 @@ function pageCalendar() {
 
   const dayList = (byDay[ui.day] || []).sort(sortAppts);
   const upcoming = appts.filter((a) => daysFromToday(a.date) >= 0).sort(sortAppts).slice(0, 5);
+  const words = [...S.conditions.map((c) => nm(c)), ...new Set(S.appts.map((a) => a.doctor).filter(Boolean))];
 
-  view.innerHTML = `
+  $('#calBody').innerHTML = `
     <div class="cal-head">
       <button type="button" class="cal-nav" data-act="month" data-step="-1" aria-label="${t('上个月', 'Previous month')}">‹</button>
       <div class="title">${t(`${y}年${m}月`, `${MONTH_EN[m - 1]} ${y}`)}</div>
@@ -479,7 +501,9 @@ function pageCalendar() {
       : `<div class="empty">${t('这天没有预约<br><small>按 ＋ 新增</small>', 'No appointments this day<br><small>Tap ＋ to add one</small>')}</div>`}
 
     <div class="section-label">${t('⏰ 接下来的预约', '⏰ Upcoming')}</div>
-    ${upcoming.length ? upcoming.map((a) => apptCard(a)).join('') : `<div class="empty">${t('没有接下来的预约', 'Nothing upcoming')}</div>`}`;
+    ${upcoming.length ? upcoming.map((a) => apptCard(a)).join('') : `<div class="empty">${t('没有接下来的预约', 'Nothing upcoming')}</div>`}
+    ${words.length ? `<div class="section-label">${t('🔍 快速搜索', '🔍 Quick search')}</div>
+    <div class="chips">${words.map((w) => `<button type="button" class="btn small" data-act="quick" data-q="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : ''}`;
 }
 
 function matches(q, ...fields) {
@@ -487,27 +511,9 @@ function matches(q, ...fields) {
   return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
 
-function pageSearch() {
-  view.innerHTML = `
-    <h1>${t('搜索', 'Search')}</h1>
-    <input class="search-box" id="q" type="search" placeholder="${t('例如：糖尿 / Dr. Lim / HTAA / Metformin', 'e.g. diabetes / Dr. Lim / HTAA / Metformin')}" value="${esc(ui.query)}" autocomplete="off">
-    <div id="results"></div>`;
-  const q = $('#q');
-  q.addEventListener('input', () => { ui.query = q.value; renderResults(); });
-  renderResults();
-}
-
 function renderResults() {
-  const box = $('#results');
+  const box = $('#calBody');
   const q = ui.query.trim();
-  if (!q) {
-    const doctors = [...new Set(S.appts.map((a) => a.doctor).filter(Boolean))];
-    const words = [...S.conditions.map((c) => nm(c)), ...doctors];
-    box.innerHTML = `
-      <div class="section-label">${t('快速搜索', 'Quick search')}</div>
-      <div class="chips">${words.map((w) => `<button type="button" class="btn small" data-act="quick" data-q="${esc(w)}">${esc(w)}</button>`).join('')}</div>`;
-    return;
-  }
   // Search matches both languages, whatever language is on screen.
   const appts = S.appts.filter(forPerson).filter((a) => {
     const c = cond(a.conditionId); const p = person(a.personId);
@@ -725,7 +731,7 @@ function chartSvg(tst, rows, { big = false } = {}) {
   const W = 340; const H = big ? 210 : 64;
   const pad = big ? { l: 40, r: 50, t: 14, b: 28 } : { l: 6, r: 10, t: 8, b: 8 };
   const series = tst.kind === 'bp' ? [0, 1] : [0];
-  const pts = rows.map((r) => ({ r, x: new Date(r.date).getTime(), v: nums(r) }))
+  const pts = rows.map((r) => ({ r, x: new Date(r.time ? `${r.date}T${r.time}` : r.date).getTime(), v: nums(r) }))
     .filter((p) => series.every((i) => !Number.isNaN(p.v[i])));
   if (!pts.length) return '';
   const lo = parseFloat(tst.low); const hi = parseFloat(tst.high);
@@ -753,8 +759,14 @@ function chartSvg(tst, rows, { big = false } = {}) {
       svg += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${yy}" y2="${yy}" class="ch-grid"/>
         <text x="${pad.l - 6}" y="${yy + 4}" class="ch-axis" text-anchor="end">${+v.toFixed(v < 20 ? 1 : 0)}</text>`;
     });
-    svg += `<text x="${pad.l}" y="${H - 6}" class="ch-axis">${fmtMonth(rows[0].date)}</text>`;
-    if (pts.length > 1) svg += `<text x="${W - pad.r}" y="${H - 6}" class="ch-axis" text-anchor="end">${fmtMonth(pts[pts.length - 1].r.date)}</text>`;
+    const short = x1 - x0 < 62 * 864e5;
+    const lab = (d) => {
+      if (!short) return fmtMonth(d);
+      const [, mm, dd] = d.split('-').map(Number);
+      return ui.lang === 'en' ? `${dd} ${MON_EN[mm - 1]}` : `${mm}月${dd}日`;
+    };
+    svg += `<text x="${pad.l}" y="${H - 6}" class="ch-axis">${lab(pts[0].r.date)}</text>`;
+    if (pts.length > 1) svg += `<text x="${W - pad.r}" y="${H - 6}" class="ch-axis" text-anchor="end">${lab(pts[pts.length - 1].r.date)}</text>`;
   }
   series.forEach((i) => {
     const c = SERIES[i];
@@ -780,8 +792,10 @@ function chartSvg(tst, rows, { big = false } = {}) {
 }
 
 /** Tap / drag on the big chart: line + readout of the nearest check-up. */
-function wireChart() {
-  const svg = $('svg.chart.big');
+function wireChart(svg = $('svg.chart.big'), readout = $('#chartReadout'), find = (id) => {
+  const r = S.results.find((z) => z.id === id);
+  return `📍 ${fmtDate(r.date)}：<b>${esc(r.value)}</b> ${esc(testOf(r.testId).unit)}`;
+}) {
   if (!svg) return;
   const xs = svg.dataset.xs.split(',').map(Number);
   const ids = svg.dataset.ids.split(',');
@@ -792,8 +806,7 @@ function wireChart() {
     let k = 0;
     xs.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(xs[k] - x)) k = i; });
     cross.setAttribute('x1', xs[k]); cross.setAttribute('x2', xs[k]); cross.setAttribute('visibility', 'visible');
-    const r = S.results.find((z) => z.id === ids[k]);
-    $('#chartReadout').innerHTML = `📍 ${fmtDate(r.date)}：<b>${esc(r.value)}</b> ${esc(testOf(r.testId).unit)}`;
+    readout.innerHTML = find(ids[k]);
   };
   svg.addEventListener('pointerdown', show);
   svg.addEventListener('pointermove', (e) => { if (e.buttons || e.pointerType === 'mouse') show(e); });
@@ -907,6 +920,145 @@ function rangeForm(tst) {
   });
 }
 
+/* ---------- daily log: blood sugar and weight measured at home ---------- */
+const GLUCOSE = { kind: 'num', unit: 'mmol/L' };
+const WEIGHT = { kind: 'num', unit: 'kg' };
+const TAGS = ['fasting', 'after', 'bedtime', 'other'];
+const tagName = (g, lang = ui.lang) => ({
+  fasting: lang === 'en' ? 'Fasting' : '空腹',
+  after: lang === 'en' ? '2h after meal' : '饭后2小时',
+  bedtime: lang === 'en' ? 'Bedtime' : '睡前',
+  other: lang === 'en' ? 'Other' : '其他',
+})[g] || '';
+const tagShort = (g) => ({ fasting: t('空腹', 'Fasting'), after: t('饭后', 'After meal'), bedtime: t('睡前', 'Bedtime'), other: t('其他', 'Other') })[g];
+const byTime = (a, b) => `${a.date} ${a.time || ''}`.localeCompare(`${b.date} ${b.time || ''}`);
+const logsFor = (pid, kind) => S.logs.filter((x) => x.personId === pid && x.kind === kind).sort(byTime);
+const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const when = (x) => `${fmtDate(x.date)}${x.time ? ` ${x.time}` : ''}`;
+
+function pageLog() {
+  const pid = ui.person;
+  const name = esc(nm(person(pid)));
+  const glu = logsFor(pid, 'glucose');
+  const wt = logsFor(pid, 'weight');
+  // Fasting and after-meal numbers are very different, so the chart shows one kind at a time.
+  const tags = TAGS.filter((g) => glu.some((x) => x.tag === g));
+  const tag = ui.glucoseTag === 'all' || tags.includes(ui.glucoseTag) ? ui.glucoseTag : (tags[0] || 'all');
+  const gluShown = tag === 'all' ? glu : glu.filter((x) => x.tag === tag);
+  const latest = (rows, unit) => {
+    const x = rows[rows.length - 1];
+    return x ? `<div class="log-latest"><b>${esc(x.value)}</b> <span>${unit}</span>
+      <span class="muted">${when(x)}${x.tag ? `<span class="tag">${tagName(x.tag)}</span>` : ''}</span></div>` : '';
+  };
+  const list = (rows) => `<table class="result-table">${rows.slice(-15).reverse().map((x) => `
+      <tr data-act="log-edit" data-id="${x.id}">
+        <td>${when(x)}${x.tag ? `<span class="tag">${tagName(x.tag)}</span>` : ''}${x.notes ? `<br><small>📝 ${esc(x.notes)}</small>` : ''}</td>
+        <td class="num">${esc(x.value)}</td><td class="edit">✏️</td>
+      </tr>`).join('')}</table>`;
+  view.innerHTML = `
+    <h1>${t(`${name}的记录`, `${name}'s log`)}</h1>
+    <p class="muted">${t('在家量的血糖和体重。', 'Blood sugar and weight measured at home.')}</p>
+    <div class="log-add">
+      <button type="button" class="btn primary" data-act="log-add" data-kind="glucose">＋ 🩸 ${t('血糖', 'Blood sugar')}</button>
+      <button type="button" class="btn primary" data-act="log-add" data-kind="weight">＋ ⚖️ ${t('体重', 'Weight')}</button>
+    </div>
+
+    <div class="log-section">
+      <div class="section-label">🩸 ${t('血糖', 'Blood sugar')} <small>mmol/L</small></div>
+      ${glu.length ? `
+        ${latest(glu, 'mmol/L')}
+        ${tags.length > 1 ? `<div class="seg">${[...tags, 'all'].map((g) => `<button type="button" data-act="glucose-tag" data-tag="${g}" aria-pressed="${g === tag}">${g === 'all' ? t('全部', 'All') : tagShort(g)}</button>`).join('')}</div>` : ''}
+        ${gluShown.length > 1 ? `${chartSvg(GLUCOSE, gluShown, { big: true }).replace('class="chart big"', 'class="chart big" id="chartGlu"')}
+          <div id="readGlu" class="readout">${t('👆 点图看每次的数字', '👆 Tap the chart to see each reading')}</div>` : ''}
+        ${list(glu)}`
+      : `<div class="empty">${t('还没有血糖记录。按上面「＋ 血糖」。', 'No blood sugar readings yet. Tap "＋ Blood sugar" above.')}</div>`}
+    </div>
+
+    <div class="log-section">
+      <div class="section-label">⚖️ ${t('体重', 'Weight')} <small>kg</small></div>
+      ${wt.length ? `
+        ${latest(wt, 'kg')}
+        ${wt.length > 1 ? `${chartSvg(WEIGHT, wt, { big: true }).replace('class="chart big"', 'class="chart big" id="chartWt"')}
+          <div id="readWt" class="readout">${t('👆 点图看每次的数字', '👆 Tap the chart to see each reading')}</div>` : ''}
+        ${list(wt)}`
+      : `<div class="empty">${t('还没有体重记录。按上面「＋ 体重」。', 'No weight readings yet. Tap "＋ Weight" above.')}</div>`}
+    </div>`;
+  const read = (unit) => (id) => {
+    const x = S.logs.find((z) => z.id === id);
+    return `📍 ${when(x)}：<b>${esc(x.value)}</b> ${unit}${x.tag ? `<span class="tag">${tagName(x.tag)}</span>` : ''}`;
+  };
+  wireChart($('#chartGlu'), $('#readGlu'), read('mmol/L'));
+  wireChart($('#chartWt'), $('#readWt'), read('kg'));
+}
+
+/** Add (kind given) or edit (x given) one reading. */
+function logForm(kind, x) {
+  kind = x?.kind || kind;
+  const glu = kind === 'glucose';
+  const hour = new Date().getHours();
+  const guess = hour < 10 ? 'fasting' : hour >= 21 ? 'bedtime' : 'after';
+  openSheet(`
+    <h1>${x ? t('修改记录', 'Edit reading') : glu ? t('🩸 记录血糖', '🩸 Add blood sugar') : t('⚖️ 记录体重', '⚖️ Add weight')}</h1>
+    <div class="field"><label>${t('谁', 'Who')}</label><select name="personId">${options(S.people, x?.personId || ui.person)}</select></div>
+    <div class="field"><label for="logValue">${glu ? t('血糖', 'Blood sugar') : t('体重', 'Weight')} <small>${glu ? 'mmol/L' : 'kg'}</small> *</label>
+      <input id="logValue" type="text" name="value" inputmode="decimal" value="${esc(x?.value)}" placeholder="${glu ? t('例如 6.5', 'e.g. 6.5') : t('例如 68.5', 'e.g. 68.5')}" autocomplete="off" required></div>
+    ${glu ? `<div class="field"><label>${t('什么时候量', 'When measured')}</label><select name="tag">
+      ${TAGS.map((g) => `<option value="${g}" ${g === (x?.tag || guess) ? 'selected' : ''}>${tagName(g)}</option>`).join('')}</select></div>` : ''}
+    <div class="field"><label>${t('日期', 'Date')} *</label><input type="date" name="date" value="${esc(x?.date || today())}" required></div>
+    <div class="field"><label>${t('时间', 'Time')}</label><input type="time" name="time" value="${esc(x ? x.time : nowHM())}"></div>
+    <div class="field"><label>${t('备注', 'Notes')}</label><input type="text" name="notes" value="${esc(x?.notes)}" placeholder="${glu ? t('例如：吃了榴莲', 'e.g. ate durian') : ''}"></div>
+    ${actions(x ? `<button type="button" class="btn danger" data-act="log-delete" data-id="${x.id}">${t('删除', 'Delete')}</button>` : '')}
+  `, async (fd) => {
+    const v = String(fd.get('value')).trim().replace(',', '.');
+    const n = Number(v);
+    if (!/^\d+(\.\d+)?$/.test(v) || !n) { await tell(t('请填数字，例如 6.5', 'Please enter a number, e.g. 6.5')); return false; }
+    if (glu && n > 35) { await tell(t(`${v} 太高了，是不是 mg/dL？\n这里用 mmol/L（例如 6.5）。mg/dL 除以 18 就是 mmol/L。`, `${v} is too high. Is it mg/dL?\nUse mmol/L here (e.g. 6.5). mg/dL ÷ 18 = mmol/L.`)); return false; }
+    if (!glu && (n < 10 || n > 300)) { await tell(t('体重请用公斤 kg。', 'Please enter weight in kg.')); return false; }
+    const row = {
+      ...(x || { id: uid(), kind }),
+      personId: fd.get('personId'), date: fd.get('date'), time: fd.get('time') || '',
+      tag: glu ? fd.get('tag') : '', value: v, notes: fd.get('notes').trim(),
+    };
+    ui.person = row.personId;
+    if (glu) ui.glucoseTag = row.tag;
+    return run([{ table: 'logs', row }]);
+  });
+  if (!x) setTimeout(() => $('#logValue')?.focus(), 50);
+}
+
+/** Home readings for the doctor: blood sugar of the last 30 days, weight now vs before. */
+function doctorLogs() {
+  const since = ymd(new Date(Date.now() - 30 * 864e5));
+  const glu = logsFor(ui.person, 'glucose').filter((x) => x.date >= since).reverse();
+  const wt = logsFor(ui.person, 'weight');
+  let html = '';
+  if (glu.length) {
+    const avg = (g) => {
+      const v = glu.filter((x) => x.tag === g).map((x) => Number(x.value));
+      return v.length ? `<tr><td>${tagName(g, 'en')}</td><td><b>${(v.reduce((a, b) => a + b, 0) / v.length).toFixed(1)}</b></td><td>${v.length}×</td></tr>` : '';
+    };
+    html += `
+    <div class="meta" style="margin-top:22px">Home blood sugar, last 30 days (mmol/L)</div>
+    <table>
+      <tr><th>When</th><th>Average</th><th>Readings</th></tr>
+      ${TAGS.map(avg).join('')}
+    </table>
+    <table>
+      ${glu.slice(0, 14).map((x) => `<tr><td>${fmtDate(x.date, 'en')} ${esc(x.time)}</td><td><b>${esc(x.value)}</b></td><td><small>${tagName(x.tag, 'en')}</small></td></tr>`).join('')}
+    </table>`;
+  }
+  if (wt.length) {
+    const a = wt[wt.length - 1];
+    const old = wt.filter((x) => x.date <= ymd(new Date(Date.now() - 80 * 864e5))).pop() || (wt.length > 1 ? wt[0] : null);
+    html += `
+    <div class="meta" style="margin-top:22px">Weight (kg)</div>
+    <table><tr><th>Latest</th><th>Earlier</th></tr>
+      <tr><td><b>${esc(a.value)}</b><br><small>${fmtDate(a.date, 'en')}</small></td>
+        <td>${old ? `${esc(old.value)}<br><small>${fmtDate(old.date, 'en')}</small>` : '—'}</td></tr></table>`;
+  }
+  return html;
+}
+
 /* ---------- show doctor (always in English: it is for the doctor) ---------- */
 function showDoctor() {
   const p = person(ui.person);
@@ -925,7 +1077,8 @@ function showDoctor() {
             <td><small>Since ${fmtDate(m.startDate, 'en')}</small>${m.notes ? `<br><small>${esc(m.notes)}</small>` : ''}</td>
           </tr>`).join('')}`).join('')}
     </table>
-    ${doctorResults()}`;
+    ${doctorResults()}
+    ${doctorLogs()}`;
   dv.hidden = false;
   history.pushState({ fh: 'sub' }, '', location.hash); // Back closes it
 }
@@ -994,7 +1147,16 @@ document.addEventListener('click', async (e) => {
       render(); break;
     }
     case 'today': ui.day = today(); ui.month = ui.day.slice(0, 7); render(); break;
-    case 'quick': ui.query = el.dataset.q; pageSearch(); break;
+    case 'quick': ui.query = el.dataset.q; pageCalendar(); window.scrollTo(0, 0); break;
+    case 'clear-search': ui.query = ''; pageCalendar(); break;
+    case 'log-add': logForm(el.dataset.kind); break;
+    case 'log-edit': logForm(null, S.logs.find((x) => x.id === id)); break;
+    case 'log-delete':
+      if (await ask(t('确定删除这个记录？', 'Delete this reading?'), { ok: t('删除', 'Delete'), danger: true })) {
+        if (await run([{ table: 'logs', id, del: true }])) sheet.close();
+      }
+      break;
+    case 'glucose-tag': ui.glucoseTag = el.dataset.tag; render(); break;
     case 'person-add': {
       const pid = uid();
       closeDrawer();
@@ -1007,9 +1169,10 @@ document.addEventListener('click', async (e) => {
     }
     case 'person-del': {
       const name = nm(person(id)) || t('这个人', 'this person');
-      const used = S.meds.some((m) => m.personId === id) || S.appts.some((a) => a.personId === id);
+      const used = S.meds.some((m) => m.personId === id) || S.appts.some((a) => a.personId === id)
+        || S.results.some((r) => r.personId === id) || S.logs.some((r) => r.personId === id);
       if (S.people.length <= 1) await tell(t('最少要有一个家人。', 'There must be at least one family member.'));
-      else if (used) await tell(t(`「${name}」还有药物或预约，不能删除。\n要先删掉这些记录。`, `"${name}" still has medicines or appointments, so they can't be deleted.\nDelete those records first.`));
+      else if (used) await tell(t(`「${name}」还有药物、预约或记录，不能删除。\n要先删掉这些记录。`, `"${name}" still has medicines, appointments or readings, so they can't be deleted.\nDelete those records first.`));
       else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true })) await run([{ table: 'people', id, del: true }]);
       break;
     }
@@ -1111,8 +1274,8 @@ $('#fab').addEventListener('click', () => {
 // honours entries made after a tap). Back on a tab page pops 'guard' → we land on 'root' → ask to exit.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.4.2'; // keep equal to sw.js VERSION (fh-<this>)
-const TABS = ['meds', 'calendar', 'results', 'search', 'settings'];
+const APP_VERSION = '3.5.0'; // keep equal to sw.js VERSION (fh-<this>)
+const TABS = ['meds', 'calendar', 'results', 'log'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let lastHash = location.hash || '#meds'; // page on screen (the 'root' entry may still hold an older one)
@@ -1141,6 +1304,7 @@ function show(dir = 0) {
 function go(hash, dir) {
   const target = hash.slice(1).split('/')[0];
   const sub = !TABS.includes(target);
+  if (sub && hash === location.hash) return; // already there (e.g. ⚙️ tapped twice)
   if (dir === undefined) dir = sub ? 1 : Math.sign(TABS.indexOf(target) - TABS.indexOf(tabOf(route())));
   if (!sub && history.state?.fh === 'sub') { // leaving a detail page: step back first, then switch
     pendingGo = { hash, dir: route() === target ? -1 : dir };
