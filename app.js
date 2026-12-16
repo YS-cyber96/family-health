@@ -14,7 +14,6 @@ const ui = {
   month: today().slice(0, 7),
   day: today(),
   query: '',
-  glucoseTag: '',                        // chart filter on the Log page: '' = automatic
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -942,10 +941,7 @@ function pageLog() {
   const name = esc(nm(person(pid)));
   const glu = logsFor(pid, 'glucose');
   const wt = logsFor(pid, 'weight');
-  // Fasting and after-meal numbers are very different, so the chart shows one kind at a time.
-  const tags = TAGS.filter((g) => glu.some((x) => x.tag === g));
-  const tag = ui.glucoseTag === 'all' || tags.includes(ui.glucoseTag) ? ui.glucoseTag : (tags[0] || 'all');
-  const gluShown = tag === 'all' ? glu : glu.filter((x) => x.tag === tag);
+  const gluShown = glu;
   const latest = (rows, unit) => {
     const x = rows[rows.length - 1];
     return x ? `<div class="log-latest"><b>${esc(x.value)}</b> <span>${unit}</span>
@@ -968,7 +964,6 @@ function pageLog() {
       <div class="section-label">🩸 ${t('血糖', 'Blood sugar')} <small>mmol/L</small></div>
       ${glu.length ? `
         ${latest(glu, 'mmol/L')}
-        ${tags.length > 1 ? `<div class="seg">${[...tags, 'all'].map((g) => `<button type="button" data-act="glucose-tag" data-tag="${g}" aria-pressed="${g === tag}">${g === 'all' ? t('全部', 'All') : tagShort(g)}</button>`).join('')}</div>` : ''}
         ${gluShown.length > 1 ? `${chartSvg(GLUCOSE, gluShown, { big: true }).replace('class="chart big"', 'class="chart big" id="chartGlu"')}
           <div id="readGlu" class="readout">${t('👆 点图看每次的数字', '👆 Tap the chart to see each reading')}</div>` : ''}
         ${list(glu)}`
@@ -993,38 +988,51 @@ function pageLog() {
 }
 
 /** Add (kind given) or edit (x given) one reading. */
+/** Add (kind given) or edit (x given) one reading. The number is picked with a slider + − / ＋, no typing. */
+const SLIDER = {
+  glucose: { min: 2, max: 25, step: 0.1, start: 6.0, unit: 'mmol/L' },
+  weight: { min: 30, max: 150, step: 0.1, start: 65.0, unit: 'kg' },
+};
 function logForm(kind, x) {
   kind = x?.kind || kind;
   const glu = kind === 'glucose';
-  const hour = new Date().getHours();
-  const guess = hour < 10 ? 'fasting' : hour >= 21 ? 'bedtime' : 'after';
+  const cfg = SLIDER[kind];
+  const pid = x?.personId || ui.person;
+  const last = logsFor(pid, kind).pop(); // new reading starts at the last one: usually only a small nudge is needed
+  const clamp = (n) => Math.min(cfg.max, Math.max(cfg.min, Math.round(n * 10) / 10));
+  const v0 = clamp(Number(x?.value ?? last?.value ?? cfg.start) || cfg.start);
   openSheet(`
     <h1>${x ? t('修改记录', 'Edit reading') : glu ? t('🩸 记录血糖', '🩸 Add blood sugar') : t('⚖️ 记录体重', '⚖️ Add weight')}</h1>
-    <div class="field"><label>${t('谁', 'Who')}</label><select name="personId">${options(S.people, x?.personId || ui.person)}</select></div>
-    <div class="field"><label for="logValue">${glu ? t('血糖', 'Blood sugar') : t('体重', 'Weight')} <small>${glu ? 'mmol/L' : 'kg'}</small> *</label>
-      <input id="logValue" type="text" name="value" inputmode="decimal" value="${esc(x?.value)}" placeholder="${glu ? t('例如 6.5', 'e.g. 6.5') : t('例如 68.5', 'e.g. 68.5')}" autocomplete="off" required></div>
-    ${glu ? `<div class="field"><label>${t('什么时候量', 'When measured')}</label><select name="tag">
-      ${TAGS.map((g) => `<option value="${g}" ${g === (x?.tag || guess) ? 'selected' : ''}>${tagName(g)}</option>`).join('')}</select></div>` : ''}
+    <div class="field"><label>${t('谁', 'Who')}</label><select name="personId">${options(S.people, pid)}</select></div>
+    <div class="field"><label for="logValue">${glu ? t('血糖', 'Blood sugar') : t('体重', 'Weight')}</label>
+      <div class="slider-read">
+        <button type="button" class="step" data-d="-1" aria-label="${t('减少', 'Less')}">−</button>
+        <output id="logOut">${v0.toFixed(1)}</output><span class="unit">${cfg.unit}</span>
+        <button type="button" class="step" data-d="1" aria-label="${t('增加', 'More')}">＋</button>
+      </div>
+      <input id="logValue" class="slider" type="range" name="value" min="${cfg.min}" max="${cfg.max}" step="${cfg.step}" value="${v0}">
+      <div class="slider-ends"><span>${cfg.min}</span><span>${t('拉动选数字，− ＋ 微调', 'Drag, then fine-tune with − ＋')}</span><span>${cfg.max}</span></div>
+    </div>
     <div class="field"><label>${t('日期', 'Date')} *</label><input type="date" name="date" value="${esc(x?.date || today())}" required></div>
     <div class="field"><label>${t('时间', 'Time')}</label><input type="time" name="time" value="${esc(x ? x.time : nowHM())}"></div>
-    <div class="field"><label>${t('备注', 'Notes')}</label><input type="text" name="notes" value="${esc(x?.notes)}" placeholder="${glu ? t('例如：吃了榴莲', 'e.g. ate durian') : ''}"></div>
+    <div class="field"><label>${t('备注', 'Notes')}</label><input type="text" name="notes" value="${esc(x?.notes)}" placeholder="${glu ? t('例如：饭后、吃了榴莲', 'e.g. after lunch') : ''}"></div>
     ${actions(x ? `<button type="button" class="btn danger" data-act="log-delete" data-id="${x.id}">${t('删除', 'Delete')}</button>` : '')}
   `, async (fd) => {
-    const v = String(fd.get('value')).trim().replace(',', '.');
-    const n = Number(v);
-    if (!/^\d+(\.\d+)?$/.test(v) || !n) { await tell(t('请填数字，例如 6.5', 'Please enter a number, e.g. 6.5')); return false; }
-    if (glu && n > 35) { await tell(t(`${v} 太高了，是不是 mg/dL？\n这里用 mmol/L（例如 6.5）。mg/dL 除以 18 就是 mmol/L。`, `${v} is too high. Is it mg/dL?\nUse mmol/L here (e.g. 6.5). mg/dL ÷ 18 = mmol/L.`)); return false; }
-    if (!glu && (n < 10 || n > 300)) { await tell(t('体重请用公斤 kg。', 'Please enter weight in kg.')); return false; }
     const row = {
       ...(x || { id: uid(), kind }),
       personId: fd.get('personId'), date: fd.get('date'), time: fd.get('time') || '',
-      tag: glu ? fd.get('tag') : '', value: v, notes: fd.get('notes').trim(),
+      value: clamp(Number(fd.get('value'))).toFixed(1), notes: fd.get('notes').trim(),
     };
     ui.person = row.personId;
-    if (glu) ui.glucoseTag = row.tag;
     return run([{ table: 'logs', row }]);
   });
-  if (!x) setTimeout(() => $('#logValue')?.focus(), 50);
+  const range = $('#logValue'); const out = $('#logOut');
+  const show = () => { out.textContent = Number(range.value).toFixed(1); };
+  range.addEventListener('input', show);
+  form.querySelectorAll('.step').forEach((b) => b.addEventListener('click', () => {
+    range.value = clamp(Number(range.value) + Number(b.dataset.d) * cfg.step);
+    show();
+  }));
 }
 
 /** Home readings for the doctor: blood sugar of the last 30 days, weight now vs before. */
@@ -1034,18 +1042,15 @@ function doctorLogs() {
   const wt = logsFor(ui.person, 'weight');
   let html = '';
   if (glu.length) {
-    const avg = (g) => {
-      const v = glu.filter((x) => x.tag === g).map((x) => Number(x.value));
-      return v.length ? `<tr><td>${tagName(g, 'en')}</td><td><b>${(v.reduce((a, b) => a + b, 0) / v.length).toFixed(1)}</b></td><td>${v.length}×</td></tr>` : '';
-    };
+    const v = glu.map((x) => Number(x.value));
     html += `
     <div class="meta" style="margin-top:22px">Home blood sugar, last 30 days (mmol/L)</div>
     <table>
-      <tr><th>When</th><th>Average</th><th>Readings</th></tr>
-      ${TAGS.map(avg).join('')}
+      <tr><th>Average</th><th>Lowest</th><th>Highest</th><th>Readings</th></tr>
+      <tr><td><b>${(v.reduce((a, b) => a + b, 0) / v.length).toFixed(1)}</b></td><td>${Math.min(...v)}</td><td>${Math.max(...v)}</td><td>${v.length}</td></tr>
     </table>
     <table>
-      ${glu.slice(0, 14).map((x) => `<tr><td>${fmtDate(x.date, 'en')} ${esc(x.time)}</td><td><b>${esc(x.value)}</b></td><td><small>${tagName(x.tag, 'en')}</small></td></tr>`).join('')}
+      ${glu.slice(0, 14).map((x) => `<tr><td>${fmtDate(x.date, 'en')} ${esc(x.time)}</td><td><b>${esc(x.value)}</b></td><td><small>${esc(x.notes)}</small></td></tr>`).join('')}
     </table>`;
   }
   if (wt.length) {
@@ -1157,7 +1162,7 @@ document.addEventListener('click', async (e) => {
         if (await run([{ table: 'logs', id, del: true }])) sheet.close();
       }
       break;
-    case 'glucose-tag': ui.glucoseTag = el.dataset.tag; render(); break;
+
     case 'person-add': {
       const pid = uid();
       closeDrawer();
@@ -1275,7 +1280,7 @@ $('#fab').addEventListener('click', () => {
 // honours entries made after a tap). Back on a tab page pops 'guard' → we land on 'root' → ask to exit.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.5.1'; // keep equal to sw.js VERSION (fh-<this>)
+const APP_VERSION = '3.5.2'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['meds', 'calendar', 'results', 'log'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
