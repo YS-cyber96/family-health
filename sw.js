@@ -1,11 +1,12 @@
-// Offline support: keeps a copy of the app's own files so it opens without internet.
+// Offline support + fast start: keeps a copy of the app's own files.
 // (The data copy is kept by store.js in localStorage.) Bump VERSION when files change.
-const VERSION = 'fh-3.3.0';
+const VERSION = 'fh-3.4.0';
 const SHELL = ['./', './index.html', './app.css', './app.js', './store.js', './config.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)));
+  // cache: 'reload' skips the browser's HTTP cache, so a new version never stores old files.
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -18,21 +19,23 @@ self.addEventListener('activate', (e) => {
 });
 
 // Same-site GET only (the Google API is POST to another site, so it is never touched).
-// Try the network first so updates show up; if it is slow (>3 s) or offline, use the saved copy.
+// The saved copy opens instantly (no waiting for the network); a fresh copy is fetched in the
+// background. New versions arrive as a new sw.js (VERSION changes) and the app switches to them
+// the next time it is put away (see app.js, updateReady).
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   e.respondWith((async () => {
     const cache = await caches.open(VERSION);
+    const saved = await cache.match(e.request, { ignoreSearch: true });
     const net = fetch(e.request).then((r) => {
       if (r.ok) cache.put(e.request, r.clone());
       return r;
     });
-    const saved = await cache.match(e.request, { ignoreSearch: true });
-    if (!saved) return net;
-    return Promise.race([
-      net.catch(() => saved),
-      new Promise((res) => setTimeout(() => res(saved), 3000)),
-    ]);
+    if (saved) {
+      e.waitUntil(net.catch(() => {}));
+      return saved;
+    }
+    return net;
   })());
 });

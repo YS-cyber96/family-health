@@ -926,7 +926,7 @@ function showDoctor() {
     </table>
     ${doctorResults()}`;
   dv.hidden = false;
-  history.pushState({ doctor: true }, '');
+  history.pushState({ fh: 'sub' }, '', location.hash); // Back closes it
 }
 /** Latest result of each test, with the one before it, for the doctor. */
 function doctorResults() {
@@ -947,7 +947,6 @@ function doctorResults() {
     </table>`;
 }
 function closeDoctor() { $('#doctorView').hidden = true; }
-window.addEventListener('popstate', () => { if (!$('#doctorView').hidden) closeDoctor(); });
 
 /* ---------- events ---------- */
 document.addEventListener('click', async (e) => {
@@ -998,7 +997,7 @@ document.addEventListener('click', async (e) => {
     case 'person-add': {
       const pid = uid();
       closeDrawer();
-      if (route() !== 'settings') { location.hash = '#settings'; await new Promise((r) => setTimeout(r)); } // let the page switch first
+      if (route() !== 'settings') go('#settings');
       if (await run([{ table: 'people', row: { id: pid, zh: '', en: '' } }])) {
         render();
         $(`[data-set="person-name"][data-id="${pid}"]`)?.focus(); // ready to type the name
@@ -1013,7 +1012,7 @@ document.addEventListener('click', async (e) => {
       else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true })) await run([{ table: 'people', id, del: true }]);
       break;
     }
-    case 'test-open': location.hash = `#test/${encodeURIComponent(id)}`; break;
+    case 'test-open': go(`#test/${encodeURIComponent(id)}`); break;
     case 'test-range': rangeForm(testOf(id)); break;
     case 'result-edit': resultForm(S.results.find((r) => r.id === id)); break;
     case 'result-delete':
@@ -1106,10 +1105,158 @@ $('#fab').addEventListener('click', () => {
   else if (r === 'results' || r === 'test') resultForm(null);
   else apptForm(null);
 });
-window.addEventListener('hashchange', render);
+/* ---------- moving between pages: tabs, swipes, the phone's Back button ---------- */
+// History has 2 entries at the bottom: 'root' and 'guard' (pushed at the first tap — Chrome only
+// honours entries made after a tap). Back on a tab page pops 'guard' → we land on 'root' → ask to exit.
+// Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
+// the doctor view) are pushed, so Back returns from them.
+const TABS = ['meds', 'calendar', 'results', 'search', 'settings'];
+const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let lastHash = location.hash || '#meds'; // page on screen (the 'root' entry may still hold an older one)
+let pendingGo = null;
+let exiting = false;
+
+if (!history.state?.fh) history.replaceState({ fh: 'root' }, '', lastHash);
+function armBack() {
+  if (history.state?.fh === 'root' && !exiting) history.pushState({ fh: 'guard' }, '', lastHash);
+}
+document.addEventListener('pointerdown', armBack, true);
+document.addEventListener('keydown', armBack, true);
+
+function slideIn(el, dir) {
+  if (!dir || reduceMotion || !el) return;
+  el.animate([{ transform: `translateX(${dir * 56}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
+    { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' });
+}
+/** Draw the page for the current URL; a new page starts at the top and slides in from `dir` (1 = from the right). */
+function show(dir = 0) {
+  const changed = location.hash !== lastHash;
+  render();
+  lastHash = location.hash || '#meds';
+  if (changed) { window.scrollTo(0, 0); slideIn(view, dir); }
+}
+function go(hash, dir) {
+  const target = hash.slice(1).split('/')[0];
+  const sub = !TABS.includes(target);
+  if (dir === undefined) dir = sub ? 1 : Math.sign(TABS.indexOf(target) - TABS.indexOf(tabOf(route())));
+  if (!sub && history.state?.fh === 'sub') { // leaving a detail page: step back first, then switch
+    pendingGo = { hash, dir: route() === target ? -1 : dir };
+    history.back();
+    return;
+  }
+  if (sub) history.pushState({ fh: 'sub' }, '', hash);
+  else history.replaceState(history.state, '', hash);
+  show(dir);
+}
+
+// Every in-app link goes through go() (no extra history entries, slide animation).
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[href^="#"]');
+  if (!a) return;
+  e.preventDefault();
+  go(a.getAttribute('href'));
+});
+
+window.addEventListener('popstate', async () => {
+  const st = history.state?.fh;
+  const overlay = !$('#drawer').hidden || sheet.open || !$('#doctorView').hidden;
+  closeDrawer();
+  if (sheet.open) sheet.close();
+  closeDoctor();
+  if (pendingGo) {
+    const { hash, dir } = pendingGo;
+    pendingGo = null;
+    history.replaceState(history.state, '', hash);
+    return show(dir);
+  }
+  if (st === 'root') {
+    if (exiting) return;
+    if (overlay) { history.pushState({ fh: 'guard' }, '', lastHash); return; } // Back just closed something
+    const leave = await ask(t('要退出 App 吗？', 'Exit the app?'), { ok: t('退出', 'Exit'), cancel: t('留下', 'Stay') });
+    if (!leave) { history.pushState({ fh: 'guard' }, '', lastHash); return; }
+    exiting = true;
+    history.back(); // past the app's first page = the app closes
+    setTimeout(() => { // still here (e.g. a browser tab with nothing before it): stay usable
+      exiting = false;
+      if (history.state?.fh === 'root') history.pushState({ fh: 'guard' }, '', lastHash);
+    }, 800);
+  }
+});
+window.addEventListener('hashchange', () => {
+  if (history.state?.fh === 'root' || pendingGo) return; // handled by popstate
+  show(-1); // Back from a detail page
+});
+
+/* Swipe left / right: next / previous tab. On the calendar grid: next / previous month. */
+const swipe = { on: false };
+view.addEventListener('touchstart', (e) => {
+  swipe.on = false;
+  const p = e.touches[0];
+  if (e.touches.length !== 1 || !TABS.includes(route())) return;
+  if (p.clientX < 24 || p.clientX > innerWidth - 24) return; // screen edges = Android's own Back gesture
+  if (e.target.closest('input, textarea, select, svg.chart.big')) return;
+  const grid = e.target.closest('.cal-grid');
+  Object.assign(swipe, { on: true, x: p.clientX, y: p.clientY, t: Date.now(), dx: 0, lock: null, el: grid || view, month: !!grid });
+}, { passive: true });
+
+view.addEventListener('touchmove', (e) => {
+  if (!swipe.on) return;
+  const p = e.touches[0];
+  const dx = p.clientX - swipe.x; const dy = p.clientY - swipe.y;
+  if (!swipe.lock && Math.hypot(dx, dy) > 10) swipe.lock = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'x' : 'y';
+  if (swipe.lock !== 'x') return;
+  const dir = dx < 0 ? 1 : -1;
+  const edge = !swipe.month && !TABS[TABS.indexOf(route()) + dir]; // no page that way: resist
+  swipe.dx = edge ? dx * 0.25 : dx;
+  swipe.el.style.transition = 'none';
+  swipe.el.style.transform = `translateX(${swipe.dx}px)`;
+  swipe.el.style.opacity = String(1 - Math.min(Math.abs(swipe.dx) / innerWidth, 0.5) * 0.6);
+}, { passive: true });
+
+view.addEventListener('touchend', () => {
+  if (!swipe.on || swipe.lock !== 'x') { swipe.on = false; return; }
+  swipe.on = false;
+  const { el, dx } = swipe;
+  const dir = dx < 0 ? 1 : -1;
+  const fast = Math.abs(dx) / (Date.now() - swipe.t) > 0.5;
+  const target = TABS[TABS.indexOf(route()) + dir];
+  const reset = () => { el.style.transition = ''; el.style.transform = ''; el.style.opacity = ''; };
+  if ((Math.abs(dx) < innerWidth * 0.22 && !fast) || (!swipe.month && !target)) { // not far enough: spring back
+    reset();
+    el.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: 180, easing: 'ease-out' });
+    return;
+  }
+  const out = el.animate([{ transform: `translateX(${dx}px)`, opacity: el.style.opacity || 1 },
+    { transform: `translateX(${-dir * innerWidth * 0.6}px)`, opacity: 0 }], { duration: 140, easing: 'ease-in' });
+  let done = false;
+  const finish = () => { // on a timer too: a busy or hidden screen can delay the animation's own "finished" signal
+    if (done) return;
+    done = true;
+    out.cancel();
+    reset();
+    if (swipe.month) {
+      const [y, m] = ui.month.split('-').map(Number);
+      ui.month = ymd(new Date(y, m - 1 + dir, 1)).slice(0, 7);
+      render();
+      slideIn($('.cal-grid'), dir);
+    } else {
+      go(`#${target}`, dir);
+    }
+  };
+  out.onfinish = finish;
+  setTimeout(finish, 160);
+});
+view.addEventListener('touchcancel', () => {
+  if (swipe.on && swipe.el) { swipe.el.style.transform = ''; swipe.el.style.opacity = ''; }
+  swipe.on = false;
+});
 
 // Get family members' changes when the app comes back to the screen.
+// A new app version downloaded in the background is switched to while the app is hidden.
+let updateReady = false;
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && updateReady && !sheet.open) location.reload();
   if (document.visibilityState === 'visible' && S && getPin()) refresh();
 });
 window.addEventListener('online', () => { if (S && getPin()) refresh(); });
@@ -1120,7 +1267,11 @@ function start() {
   render();
   if (started) return;
   started = true;
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const hadOne = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOne) updateReady = true; });
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
 }
 
 applyStatic();
