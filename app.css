@@ -296,10 +296,15 @@ button:active, .btn:active { transform: scale(.96); }
 /* ⚙️ settings button, top right */
 .who { flex: 1; min-width: 0; }
 .gear-btn {
-  width: 52px; height: 52px; flex: none; border-radius: 12px; border: 2px solid rgba(255,255,255,.35);
-  display: grid; place-items: center; font-size: 1.5rem; text-decoration: none;
+  width: 52px; height: 52px; flex: none; border-radius: 50%; color: #fff;
+  display: grid; place-items: center; text-decoration: none;
 }
-.gear-btn.on { background: var(--beige); border-color: var(--beige); }
+.gear-btn:active { background: rgba(255,255,255,.15); }
+.gear-btn.on { background: var(--beige); color: var(--green); }
+.quick-row { display: flex; gap: 8px; overflow-x: auto; margin: -4px -14px 12px; padding: 0 14px 4px; scrollbar-width: none; }
+.quick-row::-webkit-scrollbar { display: none; }
+.chip-btn { flex: none; border: 2px solid var(--green); background: #fff; color: var(--green); font-weight: 700;
+  border-radius: 20px; padding: 6px 14px; min-height: 40px; font-size: .95rem; cursor: pointer; }
 /* search box on the calendar page */
 .cal-search { position: relative; margin-bottom: 12px; }
 .cal-search .search-box { padding-right: 52px; margin: 0; }

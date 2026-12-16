@@ -183,7 +183,7 @@ let pending = 0;
 let queue = Promise.resolve();
 const failures = [];
 
-const canRedraw = () => !sheet.open && !(route() === 'settings' && document.activeElement?.matches('input'));
+const canRedraw = () => !sheet.open && !(document.activeElement?.matches('input, textarea, select') && view.contains(document.activeElement));
 
 async function run(ops, { rerender = true } = {}) {
   if (ui.offline) return runAndWait(ops, rerender);
@@ -339,7 +339,8 @@ function closeDrawer() {
 $('#menuBtn').addEventListener('click', () => ($('#drawer').hidden ? openDrawer() : closeDrawer()));
 $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); }); // tap outside
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#drawer').hidden) closeDrawer(); });
-const showsAll = () => ui.all && route() === 'calendar';
+const searching = () => route() === 'calendar' && !!ui.query.trim();
+const showsAll = () => route() === 'calendar' && (ui.all || (searching() && S.people.length > 1));
 const forPerson = (x) => showsAll() || x.personId === ui.person;
 
 /* ---------- pages ---------- */
@@ -451,7 +452,7 @@ function apptCard(a, { showDate = true } = {}) {
 function pageCalendar() {
   view.innerHTML = `
     <div class="cal-search">
-      <input class="search-box" id="q" type="search" placeholder="${t('🔍 搜索：糖尿 / Dr. Lim / 药名', '🔍 Search: diabetes / Dr. Lim / medicine')}" value="${esc(ui.query)}" autocomplete="off">
+      <input class="search-box" id="q" type="search" placeholder="${t('🔍 搜索 病种、医生、药名', '🔍 Search condition, doctor, medicine')}" value="${esc(ui.query)}" autocomplete="off">
       <button type="button" class="clear" data-act="clear-search" aria-label="${t('清除', 'Clear')}" ${ui.query ? '' : 'hidden'}>✕</button>
     </div>
     <div id="calBody"></div>`;
@@ -488,6 +489,7 @@ function calBody() {
   const words = [...S.conditions.map((c) => nm(c)), ...new Set(S.appts.map((a) => a.doctor).filter(Boolean))];
 
   $('#calBody').innerHTML = `
+    ${words.length ? `<div class="quick-row">${words.map((w) => `<button type="button" class="chip-btn" data-act="quick" data-q="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : ''}
     <div class="cal-head">
       <button type="button" class="cal-nav" data-act="month" data-step="-1" aria-label="${t('上个月', 'Previous month')}">‹</button>
       <div class="title">${t(`${y}年${m}月`, `${MONTH_EN[m - 1]} ${y}`)}</div>
@@ -502,8 +504,7 @@ function calBody() {
 
     <div class="section-label">${t('⏰ 接下来的预约', '⏰ Upcoming')}</div>
     ${upcoming.length ? upcoming.map((a) => apptCard(a)).join('') : `<div class="empty">${t('没有接下来的预约', 'Nothing upcoming')}</div>`}
-    ${words.length ? `<div class="section-label">${t('🔍 快速搜索', '🔍 Quick search')}</div>
-    <div class="chips">${words.map((w) => `<button type="button" class="btn small" data-act="quick" data-q="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : ''}`;
+`;
 }
 
 function matches(q, ...fields) {
@@ -515,13 +516,13 @@ function renderResults() {
   const box = $('#calBody');
   const q = ui.query.trim();
   // Search matches both languages, whatever language is on screen.
-  const appts = S.appts.filter(forPerson).filter((a) => {
+  const appts = S.appts.filter((a) => { // whole family, whoever is picked
     const c = cond(a.conditionId); const p = person(a.personId);
     return matches(q, c.zh, c.en, a.place, a.doctor, a.notes, a.date, fmtDate(a.date, 'zh'), fmtDate(a.date, 'en'), p.zh, p.en);
   });
   const upcoming = appts.filter((a) => daysFromToday(a.date) >= 0).sort(sortAppts);
   const past = appts.filter((a) => daysFromToday(a.date) < 0).sort(sortAppts).reverse();
-  const meds = S.meds.filter(forPerson).filter((m) => {
+  const meds = S.meds.filter((m) => {
     const c = cond(m.conditionId); const p = person(m.personId);
     return matches(q, m.name, m.strength, m.notes, c.zh, c.en, p.zh, p.en);
   }).sort((a, b) => Number(isActive(b)) - Number(isActive(a)) || (b.startDate || '').localeCompare(a.startDate || ''));
@@ -1147,7 +1148,7 @@ document.addEventListener('click', async (e) => {
       render(); break;
     }
     case 'today': ui.day = today(); ui.month = ui.day.slice(0, 7); render(); break;
-    case 'quick': ui.query = el.dataset.q; pageCalendar(); window.scrollTo(0, 0); break;
+    case 'quick': ui.query = el.dataset.q; pageCalendar(); break;
     case 'clear-search': ui.query = ''; pageCalendar(); break;
     case 'log-add': logForm(el.dataset.kind); break;
     case 'log-edit': logForm(null, S.logs.find((x) => x.id === id)); break;
@@ -1274,7 +1275,7 @@ $('#fab').addEventListener('click', () => {
 // honours entries made after a tap). Back on a tab page pops 'guard' → we land on 'root' → ask to exit.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.5.0'; // keep equal to sw.js VERSION (fh-<this>)
+const APP_VERSION = '3.5.1'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['meds', 'calendar', 'results', 'log'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1361,7 +1362,7 @@ document.addEventListener('touchstart', (e) => {
   const p = e.touches[0];
   if (e.touches.length !== 1 || !TABS.includes(route()) || !S) return;
   if (sheet.open || $('#ask').open || !$('#drawer').hidden || !$('#doctorView').hidden || !$('#pinView').hidden) return;
-  if (e.target.closest('.top, .tabs, #fab, dialog')) return; // header, tab bar, ＋ button
+  if (e.target.closest('.top, .tabs, #fab, dialog, .quick-row')) return; // header, tab bar, ＋ button, sideways chip row
   if (p.clientX < 24 || p.clientX > innerWidth - 24) return; // screen edges = Android's own Back gesture
   if (e.target.closest('input, textarea, select, svg.chart.big')) return;
   const grid = e.target.closest('.cal-grid');
@@ -1432,7 +1433,7 @@ window.addEventListener('online', () => { if (S && getPin()) refresh(); });
 /* ---------- start ---------- */
 let started = false;
 function start() {
-  render();
+  if (canRedraw()) render();
   if (started) return;
   started = true;
   if ('serviceWorker' in navigator) {
