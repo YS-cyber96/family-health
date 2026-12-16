@@ -695,6 +695,13 @@ function apptForm(a) {
 /* ---------- test results (HbA1c, ALT, blood pressure…) ---------- */
 // A result's value is text: "7.2", or "130/80" for blood pressure (kind 'bp').
 const testOf = (id) => S.tests.find((x) => x.id === id) || { id, zh: '?', en: '?', unit: '', kind: 'num' };
+/** Test name, both languages: the screen's language first, the other one small beside it. */
+function testName(tst, lang = ui.lang) {
+  const main = nm(tst, lang);
+  // drop what the main name already says ("ALT 肝指数" next to "ALT" → just 肝指数)
+  const other = String((lang === 'en' ? tst.zh : tst.en) || '').replace(main, '').trim();
+  return `${esc(main)}${other && !main.includes(other) ? ` <small class="alt-name">${esc(other)}</small>` : ''}`;
+}
 const nums = (r) => String(r.value).split('/').map((x) => parseFloat(x));
 const valueOk = (tst, v) => (tst.kind === 'bp' ? /^\d{2,3}\s*\/\s*\d{2,3}$/.test(v) : /^-?\d+(\.\d+)?$/.test(v));
 const tidy = (tst, v) => (tst.kind === 'bp' ? v.replace(/\s/g, '') : v);
@@ -825,21 +832,21 @@ function pageResults() {
   const name = esc(nm(person(ui.person)));
   const groups = S.tests.map((tst) => ({ tst, rows: resultsFor(ui.person, tst.id) })).filter((g) => g.rows.length);
   view.innerHTML = `
-    <h1>${t(`${name}的检查报告`, `${name}'s test results`)}</h1>
+    <h1>${t(`${name}的检查报告`, `${name}'s reports`)}</h1>
     <p class="muted">${t('照化验报告填。点一项看趋势图。', 'Copy from the lab report. Tap an item to see its trend.')}</p>
     ${groups.length ? groups.map(({ tst, rows }) => {
       const last = rows[rows.length - 1];
       return `
       <button type="button" class="card result-card" data-act="test-open" data-id="${tst.id}">
         <div class="result-top">
-          <span class="result-name">${esc(nm(tst))}</span>
+          <span class="result-name">${testName(tst)}</span>
           <span class="result-value">${esc(last.value)} <small>${esc(tst.unit)}</small></span>
         </div>
         <div class="result-sub">${[fmtDate(last.date), change(rows), outOfRange(tst, last) ? flag() : ''].filter(Boolean).join(' · ')}</div>
         ${rows.length > 1 ? chartSvg(tst, rows) : ''}
       </button>`;
     }).join('')
-    : `<div class="empty">${t('还没有检查结果。<br>按右下角 ＋，照报告填。', 'No test results yet.<br>Tap ＋ and copy them from the lab report.')}</div>`}`;
+    : `<div class="empty">${t('还没有检查结果。<br>按右下角 ＋，照报告填。', 'No reports yet.<br>Tap ＋ and copy them from the lab report.')}</div>`}`;
 }
 
 function pageTest() {
@@ -848,7 +855,7 @@ function pageTest() {
   const range = rangeText(tst);
   view.innerHTML = `
     <p><a class="btn link" href="#results">${t('‹ 返回', '‹ Back')}</a></p>
-    <h1>${esc(nm(tst))} <small>${esc(tst.unit)}</small></h1>
+    <h1>${testName(tst)} <small>${esc(tst.unit)}</small></h1>
     <p class="muted">${esc(nm(person(ui.person)))}</p>
     ${rows.length ? `
       ${tst.kind === 'bp' ? `<div class="legend"><span><i class="lg-dot"></i>${t('上压（收缩压）', 'Systolic')}</span><span><i class="lg-sq"></i>${t('下压（舒张压）', 'Diastolic')}</span></div>` : ''}
@@ -858,7 +865,7 @@ function pageTest() {
       <span>${t('正常范围（照报告）', 'Normal range (from report)')}：<b>${range ? `${esc(range)} ${esc(tst.unit)}` : t('没填', 'not set')}</b></span>
       <button type="button" class="btn small" data-act="test-range" data-id="${tst.id}">${t('修改', 'Edit')}</button>
     </div>
-    <div class="section-label">${t('全部记录', 'All results')} (${rows.length})</div>
+    <div class="section-label">${t('全部记录', 'All records')} (${rows.length})</div>
     ${rows.length ? `<table class="result-table">
       ${rows.slice().reverse().map((r) => `
         <tr data-act="result-edit" data-id="${r.id}">
@@ -876,12 +883,12 @@ function resultForm(r) {
   const only = route() === 'test' ? routeArg() : '';
   const list = isNew ? S.tests.filter((x) => !only || x.id === only) : [testOf(r.testId)];
   openSheet(`
-    <h1>${isNew ? t('新增检查结果', 'Add test results') : t('修改检查结果', 'Edit test result')}</h1>
+    <h1>${isNew ? t('新增检查结果', 'Add report') : t('修改检查结果', 'Edit test result')}</h1>
     ${isNew && !only ? `<p class="hint">${t('照报告填，没有的项目留空就好。', 'Fill in what the report has; leave the rest empty.')}</p>` : ''}
     <div class="field"><label>${t('谁', 'Who')}</label><select name="personId">${options(S.people, r?.personId || ui.person)}</select></div>
     <div class="field"><label>${t('检查日期', 'Test date')} *</label><input type="date" name="date" value="${esc(r?.date || today())}" required></div>
     ${list.map((tst) => `
-      <div class="field result-field"><label for="v-${tst.id}">${esc(nm(tst))} <small>${esc(tst.unit)}</small></label>
+      <div class="field result-field"><label for="v-${tst.id}">${testName(tst)} <small>${esc(tst.unit)}</small></label>
         <input id="v-${tst.id}" type="text" name="v-${tst.id}" value="${esc(r?.value)}"
           inputmode="${tst.kind === 'bp' ? 'text' : 'decimal'}" placeholder="${tst.kind === 'bp' ? t('例如 130/80', 'e.g. 130/80') : ''}" autocomplete="off"></div>`).join('')}
     <div class="field"><label>${t('备注', 'Notes')}</label><input type="text" name="notes" value="${esc(r?.notes)}" placeholder="${t('例如：空腹、HTAA 化验', 'e.g. fasting, HTAA lab')}"></div>
@@ -907,7 +914,7 @@ function resultForm(r) {
 
 function rangeForm(tst) {
   openSheet(`
-    <h1>${t('正常范围', 'Normal range')} <small>${esc(nm(tst))}</small></h1>
+    <h1>${t('正常范围', 'Normal range')} <small>${testName(tst)}</small></h1>
     <p class="hint">${t('照化验报告上印的「参考范围 / Reference range」填。不知道就留空。', 'Copy the "reference range" printed on the lab report. Leave empty if unsure.')}
       ${tst.kind === 'bp' ? `<br>${t('血压只看上压（收缩压）。', 'For blood pressure this is the systolic (top) number.')}` : ''}</p>
     <div class="field"><label>${t('最低', 'Lowest')} <small>${esc(tst.unit)}</small></label><input type="text" name="low" inputmode="decimal" value="${esc(tst.low)}"></div>
@@ -1099,7 +1106,7 @@ function doctorResults() {
       ${rows.map(({ tst, rs }) => {
         const a = rs[rs.length - 1]; const b = rs[rs.length - 2];
         return `<tr>
-          <td class="drug">${esc(nm(tst, 'en'))}<br><small>${esc(tst.unit)}</small></td>
+          <td class="drug">${testName(tst, 'en')}<br><small>${esc(tst.unit)}</small></td>
           <td><b>${esc(a.value)}</b><br><small>${fmtDate(a.date, 'en')}</small></td>
           <td>${b ? `${esc(b.value)}<br><small>${fmtDate(b.date, 'en')}</small>` : '—'}</td>
         </tr>`;
@@ -1280,7 +1287,7 @@ $('#fab').addEventListener('click', () => {
 // honours entries made after a tap). Back on a tab page pops 'guard' → we land on 'root' → ask to exit.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.6.0'; // keep equal to sw.js VERSION (fh-<this>)
+const APP_VERSION = '3.6.1'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['meds', 'calendar', 'results', 'log'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;

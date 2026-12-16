@@ -366,3 +366,5 @@ small, .muted, .hint, .brand, .result-sub, .appt-cal, .cal-dow, .version, .slide
 .tabs a b { font-weight: 500; letter-spacing: .04em; }
 .tabs a.on b { font-weight: 600; }
 .appt-when .rel { display: inline-block; white-space: nowrap; font-size: .9rem; }
+.alt-name { font-family: var(--f-meta); font-weight: 500; font-size: .7em; color: var(--muted); margin-left: 4px; letter-spacing: 0; }
+.result-name .alt-name, h1 .alt-name { font-size: .65em; }
