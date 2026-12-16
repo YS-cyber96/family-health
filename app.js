@@ -264,13 +264,19 @@ function syncCalendarSoon() {
   calRunning = true;
   syncCalendar()
     .then((r) => {
-      if (r.errors?.length) showToast(t('⚠️ Google Calendar 没更新，下次保存会再试。', '⚠️ Google Calendar was not updated. It will retry on the next save.'), 6000);
+      if (r.errors?.length) calendarFailed(r.errors[0]);
+      else if (r.synced) refresh(); // shows ✅ on the appointment cards
     })
-    .catch(() => { /* next save retries */ })
+    .catch((e) => { if (e.code !== 'offline') calendarFailed(e.message); }) // offline: the next save retries
     .finally(() => {
       calRunning = false;
       if (calAgain) { calAgain = false; syncCalendarSoon(); }
     });
+}
+
+function calendarFailed(why) {
+  showToast(t('⚠️ Google 日历没更新，下次保存会再试。', '⚠️ Google Calendar was not updated. It will retry on the next save.'), 6000);
+  console.warn('Calendar sync failed:', why);
 }
 
 /** Load the newest data from the Sheet. Quiet: if it fails, keep showing the saved copy. */
@@ -452,6 +458,9 @@ function apptCard(a, { showDate = true } = {}) {
     ${a.place ? `<div class="appt-line">🏥 ${esc(a.place)}</div>` : ''}
     ${a.doctor ? `<div class="appt-line">👨‍⚕️ ${esc(a.doctor)}</div>` : ''}
     ${a.notes ? `<div class="appt-line muted">📝 ${esc(a.notes)}</div>` : ''}
+    ${past ? '' : `<div class="appt-cal">${a.eventId && !a.calSync
+      ? t('✅ 已在 Google 日历', '✅ In Google Calendar')
+      : t('⏳ 正在加进 Google 日历…', '⏳ Adding to Google Calendar…')}</div>`}
   </button>`;
 }
 

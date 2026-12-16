@@ -412,6 +412,7 @@ function calSync_(row, db, errs) {
       ev.removeAllReminders();
       ev.addPopupReminder(24 * 60); // 1 day before
       ev.addPopupReminder(120);     // 2 hours before
+      ev.addPopupReminder(30);      // 30 minutes before (still works for appointments added at short notice)
     } else {
       ev = cal.createAllDayEvent(title, new Date(d[0], d[1] - 1, d[2]), opts);
       ev.removeAllReminders();

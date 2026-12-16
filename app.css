@@ -278,3 +278,4 @@ dialog.ask { margin: auto; border-radius: 18px; max-width: 420px; width: calc(10
 .set-row.test-row { flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px dashed var(--line); }
 .set-row.test-row input[type="text"] { flex: 0 0 calc(50% - 4px); } /* name boxes fill line 1 */
 .set-row.test-row input.unit { flex: 1 1 0; } /* unit + ✕ on line 2 */
+.appt-cal { margin-top: 6px; font-size: .9rem; color: var(--muted); }
