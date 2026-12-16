@@ -1,6 +1,6 @@
 // Offline support: keeps a copy of the app's own files so it opens without internet.
 // (The data copy is kept by store.js in localStorage.) Bump VERSION when files change.
-const VERSION = 'fh-3.1.0';
+const VERSION = 'fh-3.2.0';
 const SHELL = ['./', './index.html', './app.css', './app.js', './store.js', './config.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'];
 

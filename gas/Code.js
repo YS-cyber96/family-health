@@ -109,6 +109,7 @@ function doPost(e) {
     else if (req.fn === 'apply') out = { result: withLock_(function () { return apply_(req.ops); }) };
     else if (req.fn === 'replaceAll') out = { result: withLock_(function () { return replaceAll_(req.data); }) };
     else if (req.fn === 'syncCalendar') out = { result: syncCalendar_() };
+    else if (req.fn === 'calCheck') out = { result: calCheck_() };
     else out = { apiError: 'fn', message: 'Unknown action' };
   } catch (err) {
     out = { apiError: 'server', message: String((err && err.message) || err) };
@@ -388,6 +389,25 @@ function calDelete_(eventId, errs) {
     var ev = cal_().getEventById(eventId);
     if (ev) ev.deleteEvent();
   } catch (e) { errs.push(String((e && e.message) || e)); }
+}
+
+/** For troubleshooting: what Google Calendar really has for the upcoming appointments (times, reminders). */
+function calCheck_() {
+  var cal = cal_();
+  var today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  return {
+    calendar: cal.getName(), calendarTimeZone: cal.getTimeZone(), scriptTimeZone: Session.getScriptTimeZone(),
+    hidden: cal.isHidden(), selected: cal.isSelected(),
+    events: readTable_('appts').filter(function (a) { return a.date >= today; }).map(function (a) {
+      var ev = a.eventId ? cal.getEventById(a.eventId) : null;
+      return {
+        appt: a.date + ' ' + a.time, found: !!ev,
+        start: ev ? Utilities.formatDate(ev.getStartTime(), TZ, 'yyyy-MM-dd HH:mm') : '',
+        reminderMinutes: ev ? ev.getPopupReminders() : [],
+        usesDefaultReminders: ev ? ev.getPopupReminders().length === 0 : null,
+      };
+    }),
+  };
 }
 
 /** Re-creates the calendar event for an appointment (simplest way to handle every change). */

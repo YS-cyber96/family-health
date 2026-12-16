@@ -26,18 +26,6 @@ const t = (zh, en) => (ui.lang === 'en' ? en : zh);
 /** Name of a person / condition in the chosen language (falls back to the other one if empty). */
 const nm = (o, lang = ui.lang) => (lang === 'en' ? (o.en || o.zh) : (o.zh || o.en)) || (lang === 'en' ? 'Unnamed' : '未命名');
 
-const TIMES = [
-  ['morning', '早上', 'Morning'],
-  ['noon', '中午', 'Noon'],
-  ['night', '晚上', 'Night'],
-  ['bedtime', '睡前', 'Bedtime'],
-];
-const MEALS = [
-  ['before', '饭前', 'Before meals'],
-  ['after', '饭后', 'After meals'],
-  ['with', '随餐', 'With meals'],
-  ['any', '不拘', 'Any time'],
-];
 const WD = '日一二三四五六';
 const WD_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -91,13 +79,6 @@ function relLabel(s) {
   if (n === -1) return t('昨天', 'Yesterday');
   if (n > 0) return t(`还有 ${n} 天`, `in ${n} days`);
   return t(`${-n} 天前`, `${-n} days ago`);
-}
-function timesText(m, lang = ui.lang) {
-  return TIMES.filter(([k]) => (m.times || []).includes(k)).map(([, zh, en]) => (lang === 'en' ? en : zh)).join(' · ');
-}
-function mealText(m, lang = ui.lang) {
-  const x = MEALS.find(([k]) => k === m.meal);
-  return x ? (lang === 'en' ? x[2] : x[1]) : '';
 }
 /** Stop reasons are saved as codes ('changed' / 'stopped') or the family's own words. */
 function reasonText(r) {
@@ -384,12 +365,9 @@ function render() {
 
 function medCard(m, { actions = true, showCond = false } = {}) {
   const c = cond(m.conditionId);
-  const amount = esc(m.amount) || '—';
   return `
   <div class="card ${isActive(m) ? '' : 'past'}" style="--c:${esc(c.color)}">
     <div class="med-name">${esc(m.name)}<span class="strength">${esc(m.strength)}</span></div>
-    <div class="med-line">${t(`每次 ${amount}`, `${amount} each time`)} · ${esc(mealText(m))}</div>
-    <div class="med-line">${esc(timesText(m))}</div>
     ${m.notes ? `<div class="med-line muted">📝 ${esc(m.notes)}</div>` : ''}
     <div class="chips">
       ${showCond ? `<span class="chip cond" style="--c:${esc(c.color)}">${esc(nm(c))}</span>` : ''}
@@ -643,11 +621,6 @@ function medForm(mode, m = {}) {
       <input type="text" name="name" required value="${esc(m.name)}" placeholder="${t('照药盒上的名字，例如 Metformin', 'Name on the box, e.g. Metformin')}" list="dl-meds" autocapitalize="words">
       ${datalist('dl-meds', S.meds.map((x) => x.name))}</div>
     <div class="field"><label>${t('剂量', 'Strength')}</label><input type="text" name="strength" value="${esc(m.strength)}" placeholder="${t('例如 500mg', 'e.g. 500mg')}"></div>
-    <div class="field"><label>${t('每次吃多少', 'Amount each time')}</label><input type="text" name="amount" value="${esc(m.amount || t('1 粒', '1 tablet'))}" placeholder="${t('例如 1 粒 / 半粒', 'e.g. 1 tablet / half')}"></div>
-    <div class="field"><span class="label">${t('几时吃', 'When to take')}</span>
-      <div class="checks">${TIMES.map(([k, zh, en]) => `<label><input type="checkbox" name="times" value="${k}" ${(m.times || []).includes(k) ? 'checked' : ''}>${t(zh, en)}</label>`).join('')}</div></div>
-    <div class="field"><span class="label">${t('饭前饭后', 'Meals')}</span>
-      <div class="checks">${MEALS.map(([k, zh, en]) => `<label><input type="radio" name="meal" value="${k}" ${(m.meal || 'after') === k ? 'checked' : ''}>${t(zh, en)}</label>`).join('')}</div></div>
     <div class="field"><label>${mode === 'change' ? t('新剂量开始日期', 'New dose starts on') : t('开始吃的日期', 'Started on')}</label><input type="date" name="startDate" value="${startDefault}" required></div>
     ${mode === 'edit' && !isActive(m) ? `<div class="field"><label>${t('停药日期', 'Stopped on')}</label><input type="date" name="endDate" value="${esc(m.endDate)}"></div>` : ''}
     <div class="field"><label>${t('备注', 'Notes')}</label><textarea name="notes" placeholder="${t('例如：血糖低过4就不要吃', 'e.g. Skip if blood sugar is below 4')}">${esc(m.notes)}</textarea></div>
@@ -658,9 +631,6 @@ function medForm(mode, m = {}) {
       conditionId: fd.get('conditionId'),
       name: fd.get('name').trim(),
       strength: fd.get('strength').trim(),
-      amount: fd.get('amount').trim(),
-      times: fd.getAll('times'),
-      meal: fd.get('meal'),
       startDate: fd.get('startDate'),
       notes: fd.get('notes').trim(),
     };
@@ -952,8 +922,7 @@ function showDoctor() {
         ${meds.map((m) => `
           <tr>
             <td class="drug">${esc(m.name)}<br>${esc(m.strength)}</td>
-            <td>${esc(m.amount)}<br>${esc(timesText(m, 'en'))}<br>${esc(mealText(m, 'en'))}
-              <br><small>Since ${fmtDate(m.startDate, 'en')}</small>${m.notes ? `<br><small>${esc(m.notes)}</small>` : ''}</td>
+            <td><small>Since ${fmtDate(m.startDate, 'en')}</small>${m.notes ? `<br><small>${esc(m.notes)}</small>` : ''}</td>
           </tr>`).join('')}`).join('')}
     </table>
     ${doctorResults()}`;
