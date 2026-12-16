@@ -575,6 +575,7 @@ function pageSettings() {
     <div class="section-label">${t('这部机', 'This phone')}</div>
     <p class="muted">${t('登出后要重新输入 PIN。手机不见了，请到 Google Sheet 改 PIN。', 'After logging out you need the PIN again. Lost a phone? Change the PIN in the Google Sheet.')}</p>
     <button type="button" class="btn danger" data-act="logout">${t('登出这部机', 'Log out this phone')}</button>
+    <p class="version">${t('版本', 'Version')} ${APP_VERSION}</p>
     <input type="file" id="importFile" accept="application/json,.json" hidden>`;
 }
 
@@ -1110,6 +1111,7 @@ $('#fab').addEventListener('click', () => {
 // honours entries made after a tap). Back on a tab page pops 'guard' → we land on 'root' → ask to exit.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
+const APP_VERSION = '3.4.1'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['meds', 'calendar', 'results', 'search', 'settings'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1190,17 +1192,19 @@ window.addEventListener('hashchange', () => {
 
 /* Swipe left / right: next / previous tab. On the calendar grid: next / previous month. */
 const swipe = { on: false };
-view.addEventListener('touchstart', (e) => {
+document.addEventListener('touchstart', (e) => {
   swipe.on = false;
   const p = e.touches[0];
-  if (e.touches.length !== 1 || !TABS.includes(route())) return;
+  if (e.touches.length !== 1 || !TABS.includes(route()) || !S) return;
+  if (sheet.open || $('#ask').open || !$('#drawer').hidden || !$('#doctorView').hidden || !$('#pinView').hidden) return;
+  if (e.target.closest('.top, .tabs, #fab, dialog')) return; // header, tab bar, ＋ button
   if (p.clientX < 24 || p.clientX > innerWidth - 24) return; // screen edges = Android's own Back gesture
   if (e.target.closest('input, textarea, select, svg.chart.big')) return;
   const grid = e.target.closest('.cal-grid');
   Object.assign(swipe, { on: true, x: p.clientX, y: p.clientY, t: Date.now(), dx: 0, lock: null, el: grid || view, month: !!grid });
 }, { passive: true });
 
-view.addEventListener('touchmove', (e) => {
+document.addEventListener('touchmove', (e) => {
   if (!swipe.on) return;
   const p = e.touches[0];
   const dx = p.clientX - swipe.x; const dy = p.clientY - swipe.y;
@@ -1214,7 +1218,7 @@ view.addEventListener('touchmove', (e) => {
   swipe.el.style.opacity = String(1 - Math.min(Math.abs(swipe.dx) / innerWidth, 0.5) * 0.6);
 }, { passive: true });
 
-view.addEventListener('touchend', () => {
+document.addEventListener('touchend', () => {
   if (!swipe.on || swipe.lock !== 'x') { swipe.on = false; return; }
   swipe.on = false;
   const { el, dx } = swipe;
@@ -1247,7 +1251,7 @@ view.addEventListener('touchend', () => {
   out.onfinish = finish;
   setTimeout(finish, 160);
 });
-view.addEventListener('touchcancel', () => {
+document.addEventListener('touchcancel', () => {
   if (swipe.on && swipe.el) { swipe.el.style.transform = ''; swipe.el.style.opacity = ''; }
   swipe.on = false;
 });

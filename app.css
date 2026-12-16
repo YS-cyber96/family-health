@@ -283,9 +283,10 @@ dialog.ask { margin: auto; border-radius: 18px; max-width: 420px; width: calc(10
 /* ---------- feel: instant tap feedback, no double-tap zoom delay, swipes ---------- */
 html { -webkit-tap-highlight-color: transparent; }
 body { touch-action: manipulation; overflow-x: hidden; }
-main#view { touch-action: pan-y pinch-zoom; }
+body, main#view { touch-action: pan-y pinch-zoom; } /* sideways moves are ours (page swipes) */
 button, .btn, .tabs a, .card { transition: transform .08s ease, background-color .15s ease; }
 button:active, .btn:active, .tabs a:active { transform: scale(.96); }
 .card:active { transform: scale(.985); }
 .cal-grid { touch-action: pan-y; }
 @media (prefers-reduced-motion: reduce) { button, .btn, .tabs a, .card { transition: none; } }
+.version { margin-top: 26px; text-align: center; color: var(--muted); font-size: .85rem; }
