@@ -484,7 +484,8 @@ function calBody() {
   }
 
   const dayList = (byDay[ui.day] || []).sort(sortAppts);
-  const upcoming = appts.filter((a) => daysFromToday(a.date) >= 0).sort(sortAppts).slice(0, 5);
+  // the chosen day's appointments are already listed above, so they are left out here (no doubles)
+  const upcoming = appts.filter((a) => daysFromToday(a.date) >= 0 && a.date !== ui.day).sort(sortAppts).slice(0, 5);
   const words = [...S.conditions.map((c) => nm(c)), ...new Set(S.appts.map((a) => a.doctor).filter(Boolean))];
 
   $('#calBody').innerHTML = `
@@ -501,8 +502,8 @@ function calBody() {
     ${dayList.length ? dayList.map((a) => apptCard(a, { showDate: false })).join('')
       : `<div class="empty">${t('这天没有预约<br><small>按 ＋ 新增</small>', 'No appointments this day<br><small>Tap ＋ to add one</small>')}</div>`}
 
-    <div class="section-label">${t('⏰ 接下来的预约', '⏰ Upcoming')}</div>
-    ${upcoming.length ? upcoming.map((a) => apptCard(a)).join('') : `<div class="empty">${t('没有接下来的预约', 'Nothing upcoming')}</div>`}
+    <div class="section-label">${dayList.length ? t('⏰ 其他接下来的预约', '⏰ Other upcoming') : t('⏰ 接下来的预约', '⏰ Upcoming')}</div>
+    ${upcoming.length ? upcoming.map((a) => apptCard(a)).join('') : `<div class="empty">${dayList.length ? t('没有其他预约', 'No others') : t('没有接下来的预约', 'Nothing upcoming')}</div>`}
 `;
 }
 
@@ -1287,7 +1288,7 @@ $('#fab').addEventListener('click', () => {
 // honours entries made after a tap). Back on a tab page pops 'guard' → we land on 'root' → ask to exit.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.6.1'; // keep equal to sw.js VERSION (fh-<this>)
+const APP_VERSION = '3.6.2'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['meds', 'calendar', 'results', 'log'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
