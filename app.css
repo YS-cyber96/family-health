@@ -368,3 +368,9 @@ small, .muted, .hint, .brand, .result-sub, .appt-cal, .cal-dow, .version, .slide
 .appt-when .rel { display: inline-block; white-space: nowrap; font-size: .9rem; }
 .alt-name { font-family: var(--f-meta); font-weight: 500; font-size: .7em; color: var(--muted); margin-left: 4px; letter-spacing: 0; }
 .result-name .alt-name, h1 .alt-name { font-size: .65em; }
+
+/* "press Back again to exit" */
+.exit-bar { position: fixed; left: 16px; right: 16px; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 60; margin: 0 auto; max-width: 420px;
+  background: var(--ink); color: #fff; text-align: center; font-weight: 700; font-size: 1.1rem; padding: 16px; border-radius: 14px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.3); pointer-events: none; }
+.exit-bar[hidden] { display: none; }

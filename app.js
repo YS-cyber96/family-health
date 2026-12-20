@@ -1285,20 +1285,22 @@ $('#fab').addEventListener('click', () => {
 });
 /* ---------- moving between pages: tabs, swipes, the phone's Back button ---------- */
 // History has 2 entries at the bottom: 'root' and 'guard' (pushed at the first tap — Chrome only
-// honours entries made after a tap). Back on a tab page pops 'guard' → we land on 'root' → ask to exit.
+// honours entries made after a tap). Back on a tab page pops 'guard' → we land on 'root' → "press
+// Back again to exit". A web app cannot close itself, only the phone's own Back can: so we stay on
+// 'root' (the app's first entry), where the next Back leaves the app. Any touch arms 'guard' again.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.6.2'; // keep equal to sw.js VERSION (fh-<this>)
+const APP_VERSION = '3.6.3'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['meds', 'calendar', 'results', 'log'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let lastHash = location.hash || '#meds'; // page on screen (the 'root' entry may still hold an older one)
 let pendingGo = null;
-let exiting = false;
 
 if (!history.state?.fh) history.replaceState({ fh: 'root' }, '', lastHash);
 function armBack() {
-  if (history.state?.fh === 'root' && !exiting) history.pushState({ fh: 'guard' }, '', lastHash);
+  $('#exitBar').hidden = true;
+  if (history.state?.fh === 'root') history.pushState({ fh: 'guard' }, '', lastHash);
 }
 document.addEventListener('pointerdown', armBack, true);
 document.addEventListener('keydown', armBack, true);
@@ -1338,7 +1340,7 @@ document.addEventListener('click', (e) => {
   go(a.getAttribute('href'));
 });
 
-window.addEventListener('popstate', async () => {
+window.addEventListener('popstate', () => {
   const st = history.state?.fh;
   const overlay = !$('#drawer').hidden || sheet.open || !$('#doctorView').hidden;
   closeDrawer();
@@ -1351,16 +1353,10 @@ window.addEventListener('popstate', async () => {
     return show(dir);
   }
   if (st === 'root') {
-    if (exiting) return;
     if (overlay) { history.pushState({ fh: 'guard' }, '', lastHash); return; } // Back just closed something
-    const leave = await ask(t('要退出 App 吗？', 'Exit the app?'), { ok: t('退出', 'Exit'), cancel: t('留下', 'Stay') });
-    if (!leave) { history.pushState({ fh: 'guard' }, '', lastHash); return; }
-    exiting = true;
-    history.back(); // past the app's first page = the app closes
-    setTimeout(() => { // still here (e.g. a browser tab with nothing before it): stay usable
-      exiting = false;
-      if (history.state?.fh === 'root') history.pushState({ fh: 'guard' }, '', lastHash);
-    }, 800);
+    history.replaceState({ fh: 'root' }, '', lastHash); // keep the page that is on screen
+    $('#exitBar').textContent = t('再按一次返回键，就会退出 App', 'Press Back again to exit the app');
+    $('#exitBar').hidden = false; // stays until the next touch, as long as Back would really exit
   }
 });
 window.addEventListener('hashchange', () => {
@@ -1438,6 +1434,7 @@ document.addEventListener('touchcancel', () => {
 // A new app version downloaded in the background is switched to while the app is hidden.
 let updateReady = false;
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') $('#exitBar').hidden = true;
   if (document.visibilityState === 'hidden' && updateReady && !sheet.open) location.reload();
   if (document.visibilityState === 'visible' && S && getPin()) refresh();
 });
