@@ -343,11 +343,11 @@ const showsAll = () => route() === 'calendar' && (ui.all || (searching() && S.pe
 const forPerson = (x) => showsAll() || x.personId === ui.person;
 
 /* ---------- pages ---------- */
-// Pages: #meds #history #calendar (with search) #results #test/<testId> #log #settings
+// Pages: #home (today) #meds #history #calendar (with search) #results #test/<testId> #log #settings
 function route() {
-  const r = location.hash.slice(1).split('/')[0] || 'meds';
+  const r = location.hash.slice(1).split('/')[0] || 'home';
   if (r === 'search') return 'calendar'; // search moved into the calendar page
-  return ['meds', 'history', 'calendar', 'results', 'test', 'log', 'settings'].includes(r) ? r : 'meds';
+  return ['home', 'meds', 'history', 'calendar', 'results', 'test', 'log', 'settings'].includes(r) ? r : 'home';
 }
 const routeArg = () => decodeURIComponent(location.hash.split('/')[1] || '');
 
@@ -362,17 +362,63 @@ function render() {
   document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
   renderPersonBar(r);
   $('#gearBtn').classList.toggle('on', r === 'settings');
-  $('#fab').hidden = r === 'settings' || r === 'history' || r === 'log';
+  const add = { meds: t('＋ 加药物', '＋ Medicine'), calendar: t('＋ 加预约', '＋ Appointment'), results: t('＋ 加报告', '＋ Report') }[tab];
+  $('#fab').hidden = !add || r === 'history';
+  $('#fab').textContent = add || '';
   ({
-    meds: pageMeds, history: pageHistory, calendar: pageCalendar, results: pageResults, test: pageTest,
+    home: pageHome, meds: pageMeds, history: pageHistory, calendar: pageCalendar, results: pageResults, test: pageTest,
     log: pageLog, settings: pageSettings,
   })[r]();
+}
+
+/** First page: the few things looked up every day — next appointment, current medicines, last readings. */
+function pageHome() {
+  const pid = ui.person;
+  const next = S.appts.filter((a) => a.personId === pid && daysFromToday(a.date) >= 0).sort(sortAppts);
+  const a = next[0];
+  const groups = activeMedsByCondition(pid);
+  const reading = (kind, unit, label, add) => {
+    const x = logsFor(pid, kind).pop();
+    return `<div class="home-read">
+      <a href="#log"><span class="home-label">${label}</span>
+        ${x ? `<b>${esc(x.value)}</b> <small>${unit}</small><span class="muted">${relLabel(x.date)}</span>`
+          : `<b>—</b><span class="muted">${t('还没有记录', 'No readings yet')}</span>`}</a>
+      <button type="button" class="btn primary" data-act="log-add" data-kind="${kind}">${add}</button>
+    </div>`;
+  };
+  view.innerHTML = `
+    <h1>${t('今天', 'Today')} <small>${fmtDate(today())}</small></h1>
+    ${a ? `<button type="button" class="home-next" data-act="home-appt" data-id="${a.id}">
+        <span class="home-label">${t('下一个预约', 'Next appointment')} · ${esc(nm(cond(a.conditionId)))}</span>
+        <span class="home-rel">${relLabel(a.date)}</span>
+        <span>${fmtDate(a.date)} ${esc(a.time || '')}</span>
+        ${a.place || a.doctor ? `<span>${[a.place, a.doctor].filter(Boolean).map(esc).join(' · ')}</span>` : ''}
+        ${a.notes ? `<span>📝 ${esc(a.notes)}</span>` : ''}
+        ${next.length > 1 ? `<span class="home-label">${t(`之后还有 ${next.length - 1} 个预约 ›`, `${next.length - 1} more after this ›`)}</span>` : ''}
+      </button>`
+    : `<div class="empty">${t('没有接下来的预约', 'No upcoming appointments')}<br>
+        <button type="button" class="btn small" data-act="appt-add" style="margin-top:10px">${t('＋ 加预约', '＋ Add appointment')}</button></div>`}
+
+    <div class="home-head"><h2>${t('现在吃的药', 'Current medicines')}</h2>
+      ${groups.length ? `<button type="button" class="btn small" data-act="doctor">${t('👨‍⚕️ 给医生看', '👨‍⚕️ Show doctor')}</button>` : ''}</div>
+    ${groups.length ? `<a class="card home-meds" href="#meds">${groups.map(({ c, meds }) => `
+        <span class="home-cond"><span class="dot" style="--c:${esc(c.color)}"></span>${esc(nm(c))}</span>
+        ${meds.map((m) => `<span class="home-med"><b>${esc(m.name)}</b> <span>${esc(m.strength)}</span></span>${m.notes ? `<span class="home-note">📝 ${esc(m.notes)}</span>` : ''}`).join('')}`).join('')}</a>`
+    : `<div class="empty">${t('还没有记录药物', 'No medicines yet')}<br>
+        <button type="button" class="btn small" data-act="med-add" style="margin-top:10px">${t('＋ 加药物', '＋ Add medicine')}</button></div>`}
+
+    <div class="home-head"><h2>${t('最近量的', 'Latest readings')}</h2></div>
+    <div class="home-reads">
+      ${reading('glucose', 'mmol/L', t('🩸 血糖', '🩸 Blood sugar'), t('＋ 血糖', '＋ Add sugar'))}
+      ${reading('weight', 'kg', t('⚖️ 体重', '⚖️ Weight'), t('＋ 体重', '＋ Add weight'))}
+    </div>`;
 }
 
 function medCard(m, { actions = true, showCond = false } = {}) {
   const c = cond(m.conditionId);
   return `
-  <div class="card ${isActive(m) ? '' : 'past'}" style="--c:${esc(c.color)}">
+  <div class="card ${isActive(m) ? '' : 'past'} ${actions ? 'med-tap' : ''}" style="--c:${esc(c.color)}" ${actions ? `data-act="med-menu" data-id="${m.id}"` : ''}>
+    ${actions ? `<button type="button" class="more-btn" data-act="med-menu" data-id="${m.id}" aria-label="${t('更多：', 'More: ')}${esc(m.name)}">⋮</button>` : ''}
     <div class="med-name">${esc(m.name)}<span class="strength">${esc(m.strength)}</span></div>
     ${m.notes ? `<div class="med-line muted">📝 ${esc(m.notes)}</div>` : ''}
     <div class="chips">
@@ -382,12 +428,6 @@ function medCard(m, { actions = true, showCond = false } = {}) {
         : `${fmtDate(m.startDate)} → ${fmtDate(m.endDate)}`}</span>
       ${!isActive(m) && m.stopReason ? `<span class="chip">${esc(reasonText(m.stopReason))}</span>` : ''}
     </div>
-    ${actions ? `
-    <div class="btn-row">
-      <button type="button" class="btn small" data-act="med-change" data-id="${m.id}">${t('换药 / 改剂量', 'Change dose')}</button>
-      <button type="button" class="btn small" data-act="med-edit" data-id="${m.id}">${t('修改', 'Edit')}</button>
-      <button type="button" class="btn small danger" data-act="med-stop" data-id="${m.id}">${t('停药', 'Stop')}</button>
-    </div>` : ''}
   </div>`;
 }
 
@@ -411,7 +451,7 @@ function pageMeds() {
         <div class="group-title"><span class="dot" style="--c:${esc(c.color)}"></span><h2>${esc(nm(c))}</h2></div>
         ${meds.map((m) => medCard(m)).join('')}
       </section>`).join('')
-    : `<div class="empty">${t(`还没有记录${name}的药物。<br>按右下角 ＋ 新增。`, `No medicines for ${name} yet.<br>Tap ＋ at the bottom right to add one.`)}</div>`}
+    : `<div class="empty">${t(`还没有记录${name}的药物。<br>按右下角「＋ 加药物」。`, `No medicines for ${name} yet.<br>Tap "＋ Medicine" at the bottom right.`)}</div>`}
     <p><a class="btn link" href="#history">${t('📜 用药历史', '📜 Medicine history')}</a></p>`;
 }
 
@@ -501,7 +541,7 @@ function calBody() {
 
     <div class="section-label">${fmtDate(ui.day)}</div>
     ${dayList.length ? dayList.map((a) => apptCard(a, { showDate: false })).join('')
-      : `<div class="empty">${t('这天没有预约<br><small>按 ＋ 新增</small>', 'No appointments this day<br><small>Tap ＋ to add one</small>')}</div>`}
+      : `<div class="empty">${t('这天没有预约<br><small>按「＋ 加预约」新增</small>', 'No appointments this day<br><small>Tap "＋ Appointment"</small>')}</div>`}
 
     <div class="section-label">${dayList.length ? t('⏰ 其他接下来的预约', '⏰ Other upcoming') : t('⏰ 接下来的预约', '⏰ Upcoming')}</div>
     ${upcoming.length ? upcoming.map((a) => apptCard(a)).join('') : `<div class="empty">${dayList.length ? t('没有其他预约', 'No others') : t('没有接下来的预约', 'Nothing upcoming')}</div>`}
@@ -614,7 +654,10 @@ function openSheet(html, onSubmit) {
     const ok = await onSubmit(new FormData(form), e.submitter);
     if (ok !== false) sheet.close();
   };
-  sheet.showModal();
+  if (sheet.open) { // coming from the ⋮ menu: same sheet, new content
+    sheet.scrollTop = 0;
+    form.querySelector('select, input')?.focus();
+  } else sheet.showModal();
 }
 
 function options(list, selected) {
@@ -629,6 +672,19 @@ const actions = (extra = '') => `
     ${extra}
     <button type="submit" class="btn primary" value="save">${t('保存', 'Save')}</button>
   </div>`;
+
+/** ⋮ on a medicine card. Kept off the card itself so nobody taps "Stop" by accident. */
+function medMenu(m) {
+  const item = (act, label, hint, cls = '') => `
+    <button type="button" class="btn menu-item ${cls}" data-act="${act}" data-id="${m.id}">${label}<small>${hint}</small></button>`;
+  openSheet(`
+    <h1>${esc(m.name)} ${esc(m.strength)}</h1>
+    ${item('med-change', t('换药 / 改剂量', 'Change dose'), t('医生改了剂量，旧的会留在历史', 'The doctor changed it; the old one stays in history'))}
+    ${item('med-edit', t('修改资料', 'Edit details'), t('打错字时用', 'To fix a typing mistake'))}
+    ${item('med-stop', t('停药', 'Stop'), t('医生叫停，不再吃', 'The doctor stopped this medicine'), 'danger')}
+    <button type="button" class="btn menu-item" data-act="close-sheet">${t('取消', 'Cancel')}</button>
+  `, () => false);
+}
 
 /** mode: 'add' | 'edit' | 'change' */
 function medForm(mode, m = {}) {
@@ -867,7 +923,7 @@ function pageResults() {
         ${rows.length > 1 ? chartSvg(tst, rows) : ''}
       </button>`;
     }).join('')
-    : `<div class="empty">${t('还没有检查结果。<br>按右下角 ＋，照报告填。', 'No reports yet.<br>Tap ＋ and copy them from the lab report.')}</div>`}`;
+    : `<div class="empty">${t('还没有检查结果。<br>按右下角「＋ 加报告」，照报告填。', 'No reports yet.<br>Tap "＋ Report" and copy them from the lab report.')}</div>`}`;
 }
 
 function pageTest() {
@@ -1160,6 +1216,15 @@ document.addEventListener('click', async (e) => {
     case 'close-sheet': sheet.close(); break;
     case 'doctor': showDoctor(); break;
     case 'doctor-close': history.back(); closeDoctor(); break;
+    case 'med-menu': medMenu(med()); break;
+    case 'med-add': medForm('add'); break;
+    case 'appt-add': ui.day = today(); apptForm(null); break;
+    case 'home-appt': {
+      const a = appt();
+      ui.day = a.date; ui.month = a.date.slice(0, 7); ui.query = '';
+      go('#calendar');
+      break;
+    }
     case 'med-edit': medForm('edit', med()); break;
     case 'med-change': medForm('change', med()); break;
     case 'med-stop': stopForm(med()); break;
@@ -1310,11 +1375,11 @@ $('#fab').addEventListener('click', () => {
 // 'root' (the app's first entry), where the next Back leaves the app. Any touch arms 'guard' again.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.7.0'; // keep equal to sw.js VERSION (fh-<this>)
-const TABS = ['meds', 'calendar', 'results', 'log'];
+const APP_VERSION = '3.8.0'; // keep equal to sw.js VERSION (fh-<this>)
+const TABS = ['home', 'meds', 'calendar', 'results', 'log'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-let lastHash = location.hash || '#meds'; // page on screen (the 'root' entry may still hold an older one)
+let lastHash = location.hash || '#home'; // page on screen (the 'root' entry may still hold an older one)
 let pendingGo = null;
 
 if (!history.state?.fh) history.replaceState({ fh: 'root' }, '', lastHash);
@@ -1334,7 +1399,7 @@ function slideIn(el, dir) {
 function show(dir = 0) {
   const changed = location.hash !== lastHash;
   render();
-  lastHash = location.hash || '#meds';
+  lastHash = location.hash || '#home';
   if (changed) { window.scrollTo(0, 0); slideIn(view, dir); }
 }
 function go(hash, dir) {

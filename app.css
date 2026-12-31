@@ -235,8 +235,8 @@ dialog.ask { margin: auto; border-radius: 18px; max-width: 420px; width: calc(10
 /* Floating add button */
 .fab {
   position: fixed; right: 18px; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 11;
-  width: 64px; height: 64px; border-radius: 50%; border: 0; background: var(--orange); color: #fff;
-  font-size: 2rem; box-shadow: 0 6px 16px rgba(0,0,0,.25); cursor: pointer;
+  min-height: 60px; padding: 0 22px; border-radius: 30px; border: 0; background: var(--orange); color: #1d1d1d;
+  font-size: 1.15rem; font-weight: 700; box-shadow: 0 6px 16px rgba(0,0,0,.25); cursor: pointer;
 }
 
 /* Bottom tabs */
@@ -383,6 +383,34 @@ small, .muted, .hint, .brand, .result-sub, .appt-cal, .cal-dow, .version, .slide
 .appt-when .rel { display: inline-block; white-space: nowrap; font-size: .9rem; }
 .alt-name { font-family: var(--f-meta); font-weight: 500; font-size: .7em; color: var(--muted); margin-left: 4px; letter-spacing: 0; }
 .result-name .alt-name, h1 .alt-name { font-size: .65em; }
+
+/* 🏠 today */
+h1 small { font-weight: 400; }
+.home-label { display: block; font-size: .85rem; }
+.home-next { display: block; width: 100%; text-align: left; border: 0; border-radius: var(--radius); padding: 14px 16px; background: var(--green); color: #fff; cursor: pointer; }
+.home-next > span { display: block; }
+.home-next .home-label { color: #cfe0d6; }
+.home-next .home-rel { font-family: var(--f-title); font-size: 1.8rem; font-weight: 700; line-height: 1.35; }
+.home-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; margin: 18px 0 8px; }
+.home-meds { display: block; color: inherit; text-decoration: none; border-left: 1px solid var(--line); }
+.home-meds > span { display: block; }
+.home-meds .home-cond { display: flex; align-items: center; gap: 8px; font-size: .9rem; color: var(--muted); }
+.home-meds .home-cond:not(:first-child) { margin-top: 12px; }
+.home-med { padding: 2px 0 0 22px; font-size: 1.15rem; }
+.home-med b { font-family: var(--f-title); }
+.home-note { padding-left: 22px; font-size: .9rem; color: var(--muted); }
+.home-reads { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.home-read { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
+.home-read a { flex: 1; color: inherit; text-decoration: none; margin-bottom: 10px; }
+.home-read b { font-family: var(--f-title); font-size: 1.8rem; line-height: 1.3; font-variant-numeric: lining-nums tabular-nums; }
+.home-read .muted { display: block; font-size: .85rem; }
+.home-read .btn { padding: 8px 6px; }
+
+/* ⋮ menu on a medicine card */
+.med-tap { position: relative; padding-right: 56px; cursor: pointer; }
+.more-btn { position: absolute; top: 4px; right: 4px; width: 48px; height: 48px; border: 0; border-radius: 50%; background: none; color: var(--green); font-size: 1.6rem; line-height: 1; cursor: pointer; }
+.menu-item { display: block; width: 100%; min-height: 60px; margin-bottom: 10px; font-size: 1.1rem; }
+.menu-item small { display: block; font-size: .8rem; }
 
 /* "press Back again to exit" */
 .exit-bar { position: fixed; left: 16px; right: 16px; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 60; margin: 0 auto; max-width: 420px;
