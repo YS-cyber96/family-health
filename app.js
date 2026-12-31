@@ -450,8 +450,9 @@ function apptCard(a, { showDate = true } = {}) {
 
 function pageCalendar() {
   view.innerHTML = `
-    <div class="cal-search">
-      <input class="search-box" id="q" type="search" placeholder="${t('🔍 搜索 病种、医生、药名', '🔍 Search condition, doctor, medicine')}" value="${esc(ui.query)}" autocomplete="off">
+    <div class="field cal-search">
+      <label for="q">${t('🔍 搜索', '🔍 Search')}</label>
+      <input class="search-box" id="q" type="search" placeholder="${t('病种、医生、药名', 'Condition, doctor, medicine')}" value="${esc(ui.query)}" autocomplete="off">
       <button type="button" class="clear" data-act="clear-search" aria-label="${t('清除', 'Clear')}" ${ui.query ? '' : 'hidden'}>✕</button>
     </div>
     <div id="calBody"></div>`;
@@ -545,7 +546,8 @@ function pageSettings() {
     <div class="section-label">${t('家人名字', 'Family members')}</div>
     ${S.people.map((p) => `
       <div class="set-row">
-        <input type="text" data-set="person-name" data-id="${p.id}" value="${esc(rawName(p))}" placeholder="${t('名字，例如 妈妈', 'Name, e.g. Mama')}" aria-label="${t('名字', 'Name')}">
+        <div class="field"><label for="person-name-${p.id}">${t('名字', 'Name')}</label>
+          <input type="text" id="person-name-${p.id}" data-set="person-name" data-id="${p.id}" value="${esc(rawName(p))}" placeholder="${t('例如 妈妈', 'e.g. Mama')}"></div>
         <button type="button" class="btn small danger" data-act="person-del" data-id="${p.id}" aria-label="${t('删除', 'Delete')}">✕</button>
       </div>`).join('')}
     <button type="button" class="btn small" data-act="person-add">${t('＋ 新增家人', '＋ Add family member')}</button>
@@ -554,7 +556,8 @@ function pageSettings() {
     ${S.conditions.map((c) => `
       <div class="set-row">
         <input type="color" data-set="cond-color" data-id="${c.id}" value="${esc(c.color)}" aria-label="${t('颜色', 'Colour')}">
-        <input type="text" data-set="cond-name" data-id="${c.id}" value="${esc(rawName(c))}" placeholder="${t('病名，例如 高血压', 'e.g. High blood pressure')}" aria-label="${t('病名', 'Condition')}">
+        <div class="field"><label for="cond-name-${c.id}">${t('病名', 'Condition')}</label>
+          <input type="text" id="cond-name-${c.id}" data-set="cond-name" data-id="${c.id}" value="${esc(rawName(c))}" placeholder="${t('例如 高血压', 'e.g. High blood pressure')}"></div>
         <button type="button" class="btn small danger" data-act="cond-del" data-id="${c.id}" aria-label="${t('删除', 'Delete')}">✕</button>
       </div>`).join('')}
     <button type="button" class="btn small" data-act="cond-add">${t('＋ 新增病种', '＋ Add condition')}</button>
@@ -563,9 +566,12 @@ function pageSettings() {
     <p class="hint">${t('名字、单位（例如 mmol/L）。正常范围在每一项的趋势图页面改。', 'Name and unit (e.g. mmol/L). Set the normal range on each item\'s chart page.')}</p>
     ${S.tests.map((x) => `
       <div class="set-row test-row">
-        <input type="text" data-set="test-zh" data-id="${x.id}" value="${esc(x.zh)}" placeholder="中文" aria-label="中文">
-        <input type="text" data-set="test-en" data-id="${x.id}" value="${esc(x.en)}" placeholder="English" aria-label="English">
-        <input type="text" data-set="test-unit" data-id="${x.id}" value="${esc(x.unit)}" placeholder="${t('单位', 'Unit')}" aria-label="${t('单位', 'Unit')}" class="unit">
+        <div class="field"><label for="test-zh-${x.id}">${t('中文名', 'Chinese name')}</label>
+          <input type="text" id="test-zh-${x.id}" data-set="test-zh" data-id="${x.id}" value="${esc(x.zh)}" placeholder="例如 血糖"></div>
+        <div class="field"><label for="test-en-${x.id}">${t('英文名', 'English name')}</label>
+          <input type="text" id="test-en-${x.id}" data-set="test-en" data-id="${x.id}" value="${esc(x.en)}" placeholder="e.g. Glucose"></div>
+        <div class="field unit"><label for="test-unit-${x.id}">${t('单位', 'Unit')}</label>
+          <input type="text" id="test-unit-${x.id}" data-set="test-unit" data-id="${x.id}" value="${esc(x.unit)}" placeholder="${t('例如 mmol/L', 'e.g. mmol/L')}"></div>
         <button type="button" class="btn small danger" data-act="test-del" data-id="${x.id}" aria-label="${t('删除', 'Delete')}">✕</button>
       </div>`).join('')}
     <button type="button" class="btn small" data-act="test-add">${t('＋ 新增检查项目', '＋ Add test item')}</button>
@@ -587,8 +593,22 @@ function pageSettings() {
 }
 
 /* ---------- forms ---------- */
+/** Floating labels (see .field in app.css): tie each label to its box, and give every text box a
+ *  placeholder, because the CSS knows a box is empty by :placeholder-shown. */
+function wireFields(root) {
+  root.querySelectorAll('.field').forEach((f, i) => {
+    const label = f.querySelector('label');
+    const box = f.querySelector('input, select, textarea');
+    if (!label || !box) return;
+    box.id ||= `f-${box.name || i}`;
+    label.htmlFor = box.id;
+    if (box.matches('input, textarea') && !box.placeholder) box.placeholder = ' ';
+  });
+}
+
 function openSheet(html, onSubmit) {
   form.innerHTML = (ui.offline ? `<div class="banner" style="margin:-16px -16px 12px">📴 ${offlineMsg()}</div>` : '') + html;
+  wireFields(form);
   form.onsubmit = async (e) => {
     e.preventDefault();
     const ok = await onSubmit(new FormData(form), e.submitter);
@@ -1290,7 +1310,7 @@ $('#fab').addEventListener('click', () => {
 // 'root' (the app's first entry), where the next Back leaves the app. Any touch arms 'guard' again.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.6.3'; // keep equal to sw.js VERSION (fh-<this>)
+const APP_VERSION = '3.7.0'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['meds', 'calendar', 'results', 'log'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;

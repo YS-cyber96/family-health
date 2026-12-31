@@ -162,8 +162,9 @@ button.card { display: block; width: 100%; text-align: left; cursor: pointer; fo
 .section-label { font-weight: 800; margin: 18px 0 8px; }
 
 /* Settings */
-.set-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-.set-row input[type="text"] { flex: 1; min-width: 0; }
+.set-row { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 8px; }
+.set-row .field { flex: 1; min-width: 0; margin: 0; }
+.set-row .btn { min-height: 50px; }
 .set-row input[type="color"] { width: 48px; height: 48px; border: 0; padding: 0; background: none; }
 
 /* Forms (bottom sheet) */
@@ -173,12 +174,24 @@ dialog {
 }
 dialog::backdrop { background: rgba(0,0,0,.45); }
 #sheetForm { padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
-.field { margin-bottom: 12px; }
-.field > label, .field > .label { display: block; font-weight: 700; margin-bottom: 4px; }
+/* Floating label: sits inside an empty box, moves above it (small) on focus or once filled, and stays there.
+   "Above" is the default, so dates, lists and sliders (never blank) and old browsers without :has() are fine. */
+.field { position: relative; padding-top: 1.5rem; margin-bottom: 12px; }
+.field > label {
+  position: absolute; left: 0; top: 0; max-width: 100%; padding: 0 4px; line-height: 1.5rem; font-weight: 700;
+  color: var(--green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transform: scale(.85); transform-origin: 0 50%; transition: transform .15s ease, color .15s ease;
+}
+.field:has(> :is(input, textarea):placeholder-shown:not(:focus)) > label {
+  transform: translate(10px, calc(1.5rem + 12px)); max-width: calc(100% - 20px); color: var(--muted); font-weight: 500; pointer-events: none;
+}
+.field > :is(input, textarea)::placeholder { color: var(--muted); opacity: 0; } /* the example shows only in the focused box */
+.field > :is(input, textarea):focus::placeholder { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .field > label { transition: none; } }
 input[type="text"], input[type="date"], input[type="time"], select, textarea {
   width: 100%; min-height: 50px; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff;
 }
-textarea { min-height: 80px; resize: vertical; }
+textarea { min-height: 80px; padding-top: 12px; resize: vertical; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px; }
 .checks label {
   display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 6px 12px; border-radius: 12px;
@@ -211,8 +224,11 @@ dialog.ask { margin: auto; border-radius: 18px; max-width: 420px; width: calc(10
 .pin-logo { font-size: 3rem; }
 .pin input {
   width: 100%; font-size: 2rem; letter-spacing: .5em; text-align: center; padding: 12px; min-height: 64px;
-  border-radius: 14px; border: 0; margin: 8px 0; color: var(--ink);
+  border-radius: 14px; border: 0; margin: 0; color: var(--ink);
 }
+.pin .field { margin: 14px 0 8px; }
+.pin .field > label { left: 0; right: 0; text-align: center; color: #fff; transform-origin: 50% 50%; }
+.pin .field:has(> input:placeholder-shown:not(:focus)) > label { transform: translateY(calc(1.5rem + 24px)); max-width: 100%; color: var(--muted); }
 .pin .btn { width: 100%; background: var(--orange); border-color: var(--orange); font-size: 1.15rem; min-height: 56px; }
 .pin-msg { min-height: 1.5em; color: #ffd9b0; font-weight: 700; white-space: pre-line; }
 
@@ -277,11 +293,10 @@ dialog.ask { margin: auto; border-radius: 18px; max-width: 420px; width: calc(10
 .result-table td { padding: 10px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .result-table td.num { font-weight: 800; text-align: right; white-space: nowrap; }
 .result-table td.edit { width: 30px; text-align: right; }
-.set-row input.unit { flex: 0 0 76px; }
 .tabs a b { font-size: .8rem; }
 .set-row.test-row { flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px dashed var(--line); }
-.set-row.test-row input[type="text"] { flex: 0 0 calc(50% - 4px); } /* name boxes fill line 1 */
-.set-row.test-row input.unit { flex: 1 1 0; } /* unit + ✕ on line 2 */
+.set-row.test-row .field { flex: 0 0 calc(50% - 4px); } /* name boxes fill line 1 */
+.set-row.test-row .field.unit { flex: 1 1 0; } /* unit + ✕ on line 2 */
 .appt-cal { margin-top: 6px; font-size: .9rem; color: var(--muted); }
 
 /* ---------- feel: instant tap feedback, no double-tap zoom delay, swipes ---------- */
@@ -310,10 +325,10 @@ button:active, .btn:active { transform: scale(.96); }
 .chip-btn { flex: none; border: 2px solid var(--green); background: #fff; color: var(--green); font-weight: 700;
   border-radius: 20px; padding: 6px 14px; min-height: 40px; font-size: .95rem; cursor: pointer; }
 /* search box on the calendar page */
-.cal-search { position: relative; margin-bottom: 12px; }
 .cal-search .search-box { padding-right: 52px; margin: 0; }
-.cal-search .clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 40px; height: 40px;
+.cal-search .clear { position: absolute; right: 6px; bottom: 7px; width: 40px; height: 40px;
   border: 0; border-radius: 50%; background: var(--beige-2); font-size: 1.1rem; cursor: pointer; }
+.search-box::-webkit-search-cancel-button { display: none; } /* we have our own ✕ */
 /* daily log */
 .log-add { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 6px; }
 .log-add .btn { min-height: 64px; font-size: 1.15rem; }

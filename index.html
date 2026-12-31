@@ -68,8 +68,10 @@
     <form id="pinForm" autocomplete="off">
       <div class="pin-logo">🩺</div>
       <h1 data-zh="家庭健康" data-en="Family Health"></h1>
-      <p data-zh="输入家庭 PIN（6 位数字）" data-en="Enter the 6-digit family PIN"></p>
-      <input id="pinInput" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN">
+      <div class="field">
+        <label for="pinInput" data-zh="家庭 PIN（6 位数字）" data-en="Family PIN (6 digits)"></label>
+        <input id="pinInput" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder=" ">
+      </div>
       <p id="pinMsg" class="pin-msg" role="alert"></p>
       <button class="btn primary" type="submit" data-zh="进入" data-en="Enter"></button>
     </form>
