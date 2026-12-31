@@ -324,6 +324,24 @@ function renderPersonBar(tab) {
   btns.push(`<button type="button" class="drawer-add" data-act="person-add">${t('＋ 新增家人', '＋ Add family member')}</button>`);
   $('#personList').innerHTML = btns.join('');
   $('#drawerLang').innerHTML = langToggle();
+  // Header: one round button per person; the chosen one shows the full name, so it is always clear whose data this is.
+  const bar = $('#personBar');
+  bar.hidden = tab === 'settings' || S.people.length < 2;
+  $('#whoName').hidden = $('.brand').hidden = !bar.hidden;
+  const av = (id, name, short) => `<button type="button" class="avatar" data-person="${id}" aria-pressed="${sel === id}" aria-label="${esc(name)}">${esc(sel === id ? name : short)}</button>`;
+  bar.innerHTML = S.people.map((x) => av(x.id, nm(x), initials(nm(x)))).join('') + (allowAll ? av('all', t('全家', 'Everyone'), '👥') : '');
+  const on = bar.querySelector('[aria-pressed="true"]');
+  if (on) bar.scrollLeft = on.offsetLeft - bar.offsetLeft - 60;
+}
+
+/** 爸爸 → 爸, Ah Kong → AK; two letters when two people would look the same. */
+function initials(name) {
+  const short = (n, k = 1) => {
+    const w = n.trim().split(/\s+/);
+    return w.length > 1 ? w.slice(0, 2).map((x) => Array.from(x)[0]).join('') : Array.from(n.trim()).slice(0, k).join('');
+  };
+  const same = S.people.filter((p) => short(nm(p)) === short(name)).length > 1;
+  return short(name, same ? 2 : 1);
 }
 
 function openDrawer() {
@@ -371,6 +389,17 @@ function render() {
   })[r]();
 }
 
+/** Today + 6 days; days with an appointment are filled in. */
+function weekStrip(appts) {
+  const busy = new Set(appts.map((a) => a.date));
+  const now = new Date();
+  return `<span class="week" aria-hidden="true">${[0, 1, 2, 3, 4, 5, 6].map((i) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    return `<span class="${busy.has(ymd(d)) ? 'busy' : ''}">${i ? (ui.lang === 'en' ? WD_EN[d.getDay()] : WD[d.getDay()]) : t('今天', 'Today')}<b>${d.getDate()}</b></span>`;
+  }).join('')}</span>`;
+}
+const pillIcon = (color) => `<span class="pill-ic" style="--c:${esc(color)}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/></svg></span>`;
+
 /** First page: the few things looked up every day — next appointment, current medicines, last readings. */
 function pageHome() {
   const pid = ui.person;
@@ -378,11 +407,13 @@ function pageHome() {
   const a = next[0];
   const groups = activeMedsByCondition(pid);
   const reading = (kind, unit, label, add) => {
-    const x = logsFor(pid, kind).pop();
+    const rows = logsFor(pid, kind).slice(-10);
+    const x = rows[rows.length - 1];
     return `<div class="home-read">
       <a href="#log"><span class="home-label">${label}</span>
         ${x ? `<b>${esc(x.value)}</b> <small>${unit}</small><span class="muted">${relLabel(x.date)}</span>`
-          : `<b>—</b><span class="muted">${t('还没有记录', 'No readings yet')}</span>`}</a>
+          : `<b>—</b><span class="muted">${t('还没有记录', 'No readings yet')}</span>`}
+        ${rows.length > 1 ? chartSvg(kind === 'glucose' ? GLUCOSE : WEIGHT, rows, { mini: true }) : ''}</a>
       <button type="button" class="btn primary" data-act="log-add" data-kind="${kind}">${add}</button>
     </div>`;
   };
@@ -390,9 +421,11 @@ function pageHome() {
     <h1>${t('今天', 'Today')} <small>${fmtDate(today())}</small></h1>
     ${a ? `<button type="button" class="home-next" data-act="home-appt" data-id="${a.id}">
         <span class="home-label">${t('下一个预约', 'Next appointment')} · ${esc(nm(cond(a.conditionId)))}</span>
-        <span class="home-rel">${relLabel(a.date)}</span>
-        <span>${fmtDate(a.date)} ${esc(a.time || '')}</span>
-        ${a.place || a.doctor ? `<span>${[a.place, a.doctor].filter(Boolean).map(esc).join(' · ')}</span>` : ''}
+        ${daysFromToday(a.date) < 7
+          ? `${weekStrip(next)}<span class="sr">${fmtDate(a.date)}</span><span class="home-rel">${relLabel(a.date)} ${esc(a.time || '')}</span>`
+          : `<span class="home-rel">${relLabel(a.date)}</span><span>${fmtDate(a.date)} ${esc(a.time || '')}</span>`}
+        ${a.place ? `<span>🏥 ${esc(a.place)}</span>` : ''}
+        ${a.doctor ? `<span>👨‍⚕️ ${esc(a.doctor)}</span>` : ''}
         ${a.notes ? `<span>📝 ${esc(a.notes)}</span>` : ''}
         ${next.length > 1 ? `<span class="home-label">${t(`之后还有 ${next.length - 1} 个预约 ›`, `${next.length - 1} more after this ›`)}</span>` : ''}
       </button>`
@@ -402,7 +435,7 @@ function pageHome() {
     <div class="home-head"><h2>${t('现在吃的药', 'Current medicines')}</h2>
       ${groups.length ? `<button type="button" class="btn small" data-act="doctor">${t('👨‍⚕️ 给医生看', '👨‍⚕️ Show doctor')}</button>` : ''}</div>
     ${groups.length ? `<a class="card home-meds" href="#meds">${groups.map(({ c, meds }) => `
-        <span class="home-cond"><span class="dot" style="--c:${esc(c.color)}"></span>${esc(nm(c))}</span>
+        <span class="home-cond">${pillIcon(c.color)}${esc(nm(c))}</span>
         ${meds.map((m) => `<span class="home-med"><b>${esc(m.name)}</b> <span>${esc(m.strength)}</span></span>${m.notes ? `<span class="home-note">📝 ${esc(m.notes)}</span>` : ''}`).join('')}`).join('')}</a>`
     : `<div class="empty">${t('还没有记录药物', 'No medicines yet')}<br>
         <button type="button" class="btn small" data-act="med-add" style="margin-top:10px">${t('＋ 加药物', '＋ Add medicine')}</button></div>`}
@@ -419,15 +452,17 @@ function medCard(m, { actions = true, showCond = false } = {}) {
   return `
   <div class="card ${isActive(m) ? '' : 'past'} ${actions ? 'med-tap' : ''}" style="--c:${esc(c.color)}" ${actions ? `data-act="med-menu" data-id="${m.id}"` : ''}>
     ${actions ? `<button type="button" class="more-btn" data-act="med-menu" data-id="${m.id}" aria-label="${t('更多：', 'More: ')}${esc(m.name)}">⋮</button>` : ''}
-    <div class="med-name">${esc(m.name)}<span class="strength">${esc(m.strength)}</span></div>
-    ${m.notes ? `<div class="med-line muted">📝 ${esc(m.notes)}</div>` : ''}
-    <div class="chips">
+    <div class="med-row">${pillIcon(c.color)}<div>
+      <div class="med-name">${esc(m.name)}<span class="strength">${esc(m.strength)}</span></div>
+      ${m.notes ? `<div class="med-line muted">📝 ${esc(m.notes)}</div>` : ''}
+    </div></div>
+    ${actions ? '' : `<div class="chips">
       ${showCond ? `<span class="chip cond" style="--c:${esc(c.color)}">${esc(nm(c))}</span>` : ''}
       <span class="chip">${isActive(m)
         ? t(`从 ${fmtDate(m.startDate)} 开始`, `Since ${fmtDate(m.startDate)}`)
         : `${fmtDate(m.startDate)} → ${fmtDate(m.endDate)}`}</span>
       ${!isActive(m) && m.stopReason ? `<span class="chip">${esc(reasonText(m.stopReason))}</span>` : ''}
-    </div>
+    </div>`}
   </div>`;
 }
 
@@ -679,6 +714,7 @@ function medMenu(m) {
     <button type="button" class="btn menu-item ${cls}" data-act="${act}" data-id="${m.id}">${label}<small>${hint}</small></button>`;
   openSheet(`
     <h1>${esc(m.name)} ${esc(m.strength)}</h1>
+    <p class="hint">📅 ${t(`从 ${fmtDate(m.startDate)} 开始`, `Since ${fmtDate(m.startDate)}`)}</p>
     ${item('med-change', t('换药 / 改剂量', 'Change dose'), t('医生改了剂量，旧的会留在历史', 'The doctor changed it; the old one stays in history'))}
     ${item('med-edit', t('修改资料', 'Edit details'), t('打错字时用', 'To fix a typing mistake'))}
     ${item('med-stop', t('停药', 'Stop'), t('医生叫停，不再吃', 'The doctor stopped this medicine'), 'danger')}
@@ -798,6 +834,20 @@ function rangeText(tst) {
   if (tst.low) return `≥ ${tst.low}`;
   return '';
 }
+/** Where the value sits against the range copied from the lab report. No range filled in → no bar (the app never supplies its own). */
+function rangeBar(tst, r) {
+  const lo = parseFloat(tst.low); const hi = parseFloat(tst.high);
+  const v = nums(r)[0];
+  const hasLo = !Number.isNaN(lo); const hasHi = !Number.isNaN(hi);
+  if ((!hasLo && !hasHi) || Number.isNaN(v) || (hasLo && hasHi && hi <= lo) || (!hasLo && hi <= 0) || (!hasHi && lo <= 0)) return '';
+  const [min, max] = hasLo && hasHi ? [lo - (hi - lo) / 2, hi + (hi - lo) / 2] : hasHi ? [0, hi * 1.5] : [lo * 0.5, lo * 1.5];
+  const pos = (n) => Math.round(Math.min(97, Math.max(3, ((n - min) / (max - min)) * 100)) * 10) / 10;
+  const left = hasLo ? pos(lo) : 0; const right = hasHi ? pos(hi) : 100;
+  const out = outOfRange(tst, r);
+  return `<span class="rbar" role="img" aria-label="${t('正常范围', 'Normal range')} ${esc(rangeText(tst))}, ${out ? t('超出', 'outside') : t('在范围内', 'inside')}">
+    <span class="rbar-track"><i class="ok" style="left:${left}%;width:${right - left}%"></i><i class="at ${out ? 'out' : ''}" style="left:${pos(v)}%"></i></span>
+    ${hasLo ? `<small style="left:${left}%">${esc(tst.low)}</small>` : ''}${hasHi ? `<small style="left:${right}%">${esc(tst.high)}</small>` : ''}</span>`;
+}
 function fmtMonth(s, lang = ui.lang) {
   const [y, m] = s.split('-').map(Number);
   return lang === 'en' ? `${MON_EN[m - 1]} ${y}` : `${y}年${m}月`;
@@ -811,8 +861,8 @@ const SERIES = ['#2a8a5f', '#c2661a'];
  * Trend chart as SVG. big=false → small line for the list; big=true → axes, labels and tap readout.
  * Dates are spaced by real time, so a long gap between check-ups looks long.
  */
-function chartSvg(tst, rows, { big = false } = {}) {
-  const W = 340; const H = big ? 210 : 64;
+function chartSvg(tst, rows, { big = false, mini = false } = {}) {
+  const W = mini ? 130 : 340; const H = big ? 210 : mini ? 44 : 64;
   const pad = big ? { l: 40, r: 50, t: 14, b: 28 } : { l: 6, r: 10, t: 8, b: 8 };
   const series = tst.kind === 'bp' ? [0, 1] : [0];
   const pts = rows.map((r) => ({ r, x: new Date(r.time ? `${r.date}T${r.time}` : r.date).getTime(), v: nums(r) }))
@@ -823,6 +873,8 @@ function chartSvg(tst, rows, { big = false } = {}) {
   if (!Number.isNaN(lo)) all.push(lo);
   if (!Number.isNaN(hi)) all.push(hi);
   let y0 = Math.min(...all); let y1 = Math.max(...all);
+  const gap = (tst.minSpan || 0) - (y1 - y0); // tiny day-to-day changes must not look like big jumps
+  if (gap > 0) { y0 -= gap / 2; y1 += gap / 2; }
   const span = y1 - y0 || Math.abs(y1) * 0.2 || 1;
   y0 -= span * 0.15; y1 += span * 0.15;
   const x0 = pts[0].x; const x1 = pts[pts.length - 1].x;
@@ -903,14 +955,14 @@ function change(rows) {
   if (!d) return `<span class="delta">${t('和上次一样', 'Same as last time')}</span>`;
   return `<span class="delta">${t(`比上次 ${d > 0 ? '▲' : '▼'} ${Math.abs(d)}`, `${d > 0 ? '▲' : '▼'} ${Math.abs(d)} vs last time`)}</span>`;
 }
-const flag = () => `<span class="flag">⚠️ ${t('超出报告范围', 'Outside report range')}</span>`;
+const flag = () => `<span class="flag">⚠️ ${t('超出范围', 'Outside range')}</span>`;
 
 function pageResults() {
   const name = esc(nm(person(ui.person)));
   const groups = S.tests.map((tst) => ({ tst, rows: resultsFor(ui.person, tst.id) })).filter((g) => g.rows.length);
   view.innerHTML = `
     <h1>${t(`${name}的检查报告`, `${name}'s reports`)}</h1>
-    <p class="muted">${t('照化验报告填。点一项看趋势图。', 'Copy from the lab report. Tap an item to see its trend.')}</p>
+    ${groups.length && !groups.some((g) => rangeText(g.tst)) ? `<p class="muted">${t('💡 点一项，填报告上的「正常范围」，就会显示范围条。', '💡 Tap an item and fill in the normal range from the report to see a range bar.')}</p>` : ''}
     ${groups.length ? groups.map(({ tst, rows }) => {
       const last = rows[rows.length - 1];
       return `
@@ -920,6 +972,7 @@ function pageResults() {
           <span class="result-value">${esc(last.value)} <small>${esc(tst.unit)}</small></span>
         </div>
         <div class="result-sub">${[fmtDate(last.date), change(rows), outOfRange(tst, last) ? flag() : ''].filter(Boolean).join(' · ')}</div>
+        ${rangeBar(tst, last)}
         ${rows.length > 1 ? chartSvg(tst, rows) : ''}
       </button>`;
     }).join('')
@@ -942,6 +995,7 @@ function pageTest() {
       <span>${t('正常范围（照报告）', 'Normal range (from report)')}：<b>${range ? `${esc(range)} ${esc(tst.unit)}` : t('没填', 'not set')}</b></span>
       <button type="button" class="btn small" data-act="test-range" data-id="${tst.id}">${t('修改', 'Edit')}</button>
     </div>
+    ${rows.length ? rangeBar(tst, rows[rows.length - 1]) : ''}
     <div class="section-label">${t('全部记录', 'All records')} (${rows.length})</div>
     ${rows.length ? `<table class="result-table">
       ${rows.slice().reverse().map((r) => `
@@ -1005,8 +1059,8 @@ function rangeForm(tst) {
 }
 
 /* ---------- daily log: blood sugar and weight measured at home ---------- */
-const GLUCOSE = { kind: 'num', unit: 'mmol/L' };
-const WEIGHT = { kind: 'num', unit: 'kg' };
+const GLUCOSE = { zh: '血糖', en: 'Blood sugar', kind: 'num', unit: 'mmol/L', minSpan: 2 };
+const WEIGHT = { zh: '体重', en: 'Weight', kind: 'num', unit: 'kg', minSpan: 4 };
 const TAGS = ['fasting', 'after', 'bedtime', 'other'];
 const tagName = (g, lang = ui.lang) => ({
   fasting: lang === 'en' ? 'Fasting' : '空腹',
@@ -1375,7 +1429,7 @@ $('#fab').addEventListener('click', () => {
 // 'root' (the app's first entry), where the next Back leaves the app. Any touch arms 'guard' again.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.8.0'; // keep equal to sw.js VERSION (fh-<this>)
+const APP_VERSION = '3.9.0'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['home', 'meds', 'calendar', 'results', 'log'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
