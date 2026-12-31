@@ -134,31 +134,48 @@ button.card { display: block; width: 100%; text-align: left; cursor: pointer; fo
 .muted { color: var(--muted); }
 .empty { text-align: center; color: var(--muted); padding: 28px 12px; background: var(--card); border-radius: var(--radius); border: 1px dashed var(--line); }
 
-.appt-when { font-size: 1.15rem; font-weight: 800; }
-.appt-when .rel { color: var(--orange); font-weight: 700; margin-left: 6px; font-size: .95rem; }
-.appt-line { margin-top: 2px; }
 
-/* Calendar */
-.cal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.cal-head .title { font-size: 1.2rem; font-weight: 800; text-align: center; flex: 1; }
-.cal-head .title small { display: block; font-size: .8rem; }
-.cal-nav { width: 48px; height: 48px; border-radius: 12px; border: 2px solid var(--green); background: #fff; color: var(--green); font-size: 1.4rem; cursor: pointer; }
-.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+/* Calendar: one soft card, round days; a day with an appointment is tinted in the condition's colour */
+.cal-card { background: var(--card); border-radius: 22px; padding: 14px 10px 12px; box-shadow: 0 2px 14px rgba(60,45,20,.08); }
+.cal-head { display: flex; align-items: center; gap: 8px; margin: 0 4px 8px; }
+.cal-head .title { flex: 1; font-size: 1.6rem; line-height: 1.2; color: var(--green); }
+.cal-head .title small { font-size: .95rem; }
+.cal-nav { width: 48px; height: 48px; border-radius: 50%; border: 0; background: var(--beige); color: var(--green); font-size: 1.5rem; line-height: 1; cursor: pointer; }
+.cal-today { min-height: 44px; padding: 0 14px; border-radius: 22px; border: 0; background: #fbe6d0; color: #7a3c08; font-weight: 700; font-size: .95rem; cursor: pointer; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
 .cal-dow { text-align: center; font-size: .8rem; color: var(--muted); padding: 4px 0; }
-.cal-day {
-  aspect-ratio: 1 / 1; min-height: 46px; border-radius: 10px; border: 1px solid var(--line);
-  background: var(--card); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
-  padding: 4px 0 0; font-weight: 700;
-}
+.cal-day { min-width: 0; min-height: 52px; padding: 2px 0 0; border: 0; background: none; cursor: pointer; display: flex; flex-direction: column; align-items: center; }
 .cal-day.blank { visibility: hidden; }
-.cal-day.today { border: 2px solid var(--orange); }
-.cal-day.sel { background: var(--green); color: #fff; border-color: var(--green); }
-.cal-dots { display: flex; gap: 3px; margin-top: 4px; flex-wrap: wrap; justify-content: center; }
-.cal-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); display: block; }
-.cal-day.sel .cal-dots i { outline: 1.5px solid #fff; }
+.cal-day .num { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 1.1rem; font-weight: 600; border: 2px solid transparent; }
+.cal-day.gone .num { color: var(--muted); font-weight: 400; }
+.cal-day.has .num { background: var(--beige-2); background: color-mix(in srgb, var(--c) 22%, #fff); color: var(--ink); font-weight: 700; }
+.cal-day.today .num { border-color: var(--orange); }
+.cal-day.sel .num { background: var(--green); color: #fff; font-weight: 700; }
+.cal-dots { display: flex; gap: 3px; height: 6px; margin-top: 2px; }
+.cal-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.cal-sec { display: flex; align-items: baseline; gap: 10px; margin: 22px 2px 10px; }
+.cal-sec .muted { font-size: .9rem; }
+.cal-free { margin: 0; padding: 14px 16px; border-radius: 16px; background: var(--beige-2); color: #5a5a5a; }
+
+/* Appointment: date tile + details */
+.appt { display: flex; gap: 14px; width: 100%; padding: 12px; margin-bottom: 12px; border: 0; border-radius: 20px; background: var(--card); text-align: left; cursor: pointer;
+  box-shadow: 0 2px 14px rgba(60,45,20,.08); transition: transform .08s ease; }
+.appt.past { opacity: .75; box-shadow: none; }
+.appt-tile { flex: none; width: 68px; min-height: 84px; border-radius: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: var(--beige-2); background: color-mix(in srgb, var(--c) 22%, #fff); }
+.appt-tile small { color: var(--ink); font-size: .8rem; line-height: 1.3; }
+.appt-tile b { font-family: var(--f-title); font-size: 1.7rem; line-height: 1.15; }
+.appt-tile b.time { font-size: 1.25rem; }
+.appt-main { flex: 1; min-width: 0; display: block; }
+.appt-main > span { display: block; }
+.appt-main > .appt-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
+.appt-top b { font-family: var(--f-title); font-size: 1.2rem; min-width: 0; }
+.appt-top .rel { flex: none; padding: 3px 10px; border-radius: 12px; background: var(--beige-2); font-size: .85rem; font-weight: 600; }
+.appt-top .rel.soon { background: #fbe6d0; color: #7a3c08; }
+.appt-line { overflow-wrap: break-word; }
 
 /* Search */
-.search-box { width: 100%; min-height: 54px; padding: 10px 14px; border-radius: 14px; border: 2px solid var(--green); font-size: 1.1rem; background: #fff; }
+.search-box { width: 100%; min-height: 54px; padding: 10px 14px; border-radius: 27px; border: 1.5px solid var(--line); font-size: 1.1rem; background: #fff; }
 .section-label { font-weight: 800; margin: 18px 0 8px; }
 
 /* Settings */
@@ -322,10 +339,11 @@ button:active, .btn:active { transform: scale(.96); }
 .gear-btn.on { background: var(--beige); color: var(--green); }
 .quick-row { display: flex; gap: 8px; overflow-x: auto; margin: -4px -14px 12px; padding: 0 14px 4px; scrollbar-width: none; }
 .quick-row::-webkit-scrollbar { display: none; }
-.chip-btn { flex: none; border: 2px solid var(--green); background: #fff; color: var(--green); font-weight: 700;
+.chip-btn { flex: none; display: inline-flex; align-items: center; gap: 7px; border: 0; background: var(--card); color: var(--ink); font-weight: 600; box-shadow: 0 1px 5px rgba(60,45,20,.1);
   border-radius: 20px; padding: 6px 14px; min-height: 40px; font-size: .95rem; cursor: pointer; }
 /* search box on the calendar page */
-.cal-search .search-box { padding-right: 52px; margin: 0; }
+.cal-search { margin-top: -8px; }
+.cal-search .search-box { padding: 10px 52px 10px 16px; margin: 0; }
 .cal-search .clear { position: absolute; right: 6px; bottom: 7px; width: 40px; height: 40px;
   border: 0; border-radius: 50%; background: var(--beige-2); font-size: 1.1rem; cursor: pointer; }
 .search-box::-webkit-search-cancel-button { display: none; } /* we have our own ✕ */
@@ -357,7 +375,7 @@ button:active, .btn:active { transform: scale(.96); }
 
 /* ---------- typography: important / normal / small print ---------- */
 /* 1. Important — serif (思源宋体), the first thing the eye lands on */
-h1, h2, .who-name, .med-name, .result-name, .result-value, .appt-when, .cal-head .title, .drawer-title,
+h1, h2, .who-name, .med-name, .result-name, .result-value, .cal-head .title, .drawer-title,
 .doctor h1, .doctor td.drug, #askBody, .log-latest b, .slider-read output, .result-table td.num, .ch-label {
   font-family: var(--f-title); font-weight: 700; letter-spacing: .01em;
 }
@@ -365,7 +383,6 @@ h1 { font-size: 1.5rem; line-height: 1.3; }
 .who-name { font-size: 1.45rem; }
 .med-name { font-size: 1.4rem; }
 .result-value, .log-latest b, .slider-read output { font-variant-numeric: lining-nums tabular-nums; }
-.appt-when .rel { font-family: var(--f-body); }
 /* 2. Normal — clean sans, medium weight */
 body { font-weight: 450; }
 .btn, button, .tabs a, .field > label, .chip, .chip-btn { font-family: var(--f-body); }
@@ -380,7 +397,6 @@ small, .muted, .hint, .brand, .result-sub, .appt-cal, .cal-dow, .version, .slide
 .brand { letter-spacing: .14em; text-transform: uppercase; font-size: .68rem; }
 .tabs a b { font-weight: 500; letter-spacing: .04em; }
 .tabs a.on b { font-weight: 600; }
-.appt-when .rel { display: inline-block; white-space: nowrap; font-size: .9rem; }
 .alt-name { font-family: var(--f-meta); font-weight: 500; font-size: .7em; color: var(--muted); margin-left: 4px; letter-spacing: 0; }
 .result-name .alt-name, h1 .alt-name { font-size: .65em; }
 

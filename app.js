@@ -329,7 +329,7 @@ function renderPersonBar(tab) {
   bar.hidden = tab === 'settings' || S.people.length < 2;
   $('#whoName').hidden = $('.brand').hidden = !bar.hidden;
   const av = (id, name, short) => `<button type="button" class="avatar" data-person="${id}" aria-pressed="${sel === id}" aria-label="${esc(name)}">${esc(sel === id ? name : short)}</button>`;
-  bar.innerHTML = S.people.map((x) => av(x.id, nm(x), initials(nm(x)))).join('') + (allowAll ? av('all', t('全家', 'Everyone'), '👥') : '');
+  bar.innerHTML = S.people.map((x) => av(x.id, nm(x), initials(nm(x)))).join('') + (allowAll ? av('all', t('全家', 'Everyone'), t('全', 'All')) : '');
   const on = bar.querySelector('[aria-pressed="true"]');
   if (on) bar.scrollLeft = on.offsetLeft - bar.offsetLeft - 60;
 }
@@ -504,22 +504,30 @@ function pageHistory() {
     : `<div class="empty">${t('没有记录', 'No records')}</div>`}`;
 }
 
+/** One appointment. The tile on the left shows the date, or the time when the date is already in the heading above. */
 function apptCard(a, { showDate = true } = {}) {
   const c = cond(a.conditionId);
-  const past = daysFromToday(a.date) < 0;
+  const n = daysFromToday(a.date);
+  const [y, m, d] = a.date.split('-').map(Number);
+  const dow = new Date(y, m - 1, d).getDay();
+  const tile = showDate
+    ? `<small>${t(`${m}月`, MON_EN[m - 1])}</small><b>${d}</b><small>${t(`周${WD[dow]}`, WD_EN[dow])}</small>`
+    : a.time ? `<b class="time">${esc(a.time)}</b>` : '<b>📅</b>';
+  const otherYear = y !== new Date().getFullYear();
   return `
-  <button type="button" class="card ${past ? 'past' : ''}" style="--c:${esc(c.color)}" data-act="appt-edit" data-id="${a.id}">
-    <div class="appt-when">${showDate ? fmtDate(a.date) + ' · ' : ''}${esc(a.time || '')}<span class="rel">${relLabel(a.date)}</span></div>
-    <div class="chips">
-      ${showsAll() ? `<span class="chip person">${esc(nm(person(a.personId)))}</span>` : ''}
-      <span class="chip cond" style="--c:${esc(c.color)}">${esc(nm(c))}</span>
-    </div>
-    ${a.place ? `<div class="appt-line">🏥 ${esc(a.place)}</div>` : ''}
-    ${a.doctor ? `<div class="appt-line">👨‍⚕️ ${esc(a.doctor)}</div>` : ''}
-    ${a.notes ? `<div class="appt-line muted">📝 ${esc(a.notes)}</div>` : ''}
-    ${past ? '' : `<div class="appt-cal">${a.eventId && !a.calSync
-      ? t('✅ 已在 Google 日历', '✅ In Google Calendar')
-      : t('⏳ 正在加进 Google 日历…', '⏳ Adding to Google Calendar…')}</div>`}
+  <button type="button" class="appt ${n < 0 ? 'past' : ''}" style="--c:${esc(c.color)}" data-act="appt-edit" data-id="${a.id}">
+    <span class="appt-tile">${tile}</span>
+    <span class="appt-main">
+      <span class="appt-top"><b>${esc(nm(c))}</b>${showDate ? `<span class="rel ${n >= 0 && n <= 1 ? 'soon' : ''}">${relLabel(a.date)}</span>` : ''}</span>
+      ${showsAll() ? `<span class="appt-line">👤 ${esc(nm(person(a.personId)))}</span>` : ''}
+      ${showDate && (a.time || otherYear) ? `<span class="appt-line">🕐 ${[otherYear ? y : '', esc(a.time || '')].filter(Boolean).join(' · ')}</span>` : ''}
+      ${a.place ? `<span class="appt-line">🏥 ${esc(a.place)}</span>` : ''}
+      ${a.doctor ? `<span class="appt-line">👨‍⚕️ ${esc(a.doctor)}</span>` : ''}
+      ${a.notes ? `<span class="appt-line muted">📝 ${esc(a.notes)}</span>` : ''}
+      ${n < 0 ? '' : `<span class="appt-cal">${a.eventId && !a.calSync
+        ? t('✅ 已在 Google 日历', '✅ In Google Calendar')
+        : t('⏳ 正在加进 Google 日历…', '⏳ Adding to Google Calendar…')}</span>`}
+    </span>
   </button>`;
 }
 
@@ -554,32 +562,39 @@ function calBody() {
   for (let i = 0; i < first.getDay(); i++) cells += '<div class="cal-day blank"></div>';
   for (let d = 1; d <= days; d++) {
     const key = ymd(new Date(y, m - 1, d));
-    const dots = (byDay[key] || []).slice(0, 4).map((a) => `<i style="--c:${esc(cond(a.conditionId).color)}"></i>`).join('');
-    cells += `<button type="button" class="cal-day ${key === today() ? 'today' : ''} ${key === ui.day ? 'sel' : ''}" data-act="day" data-day="${key}">
-      ${d}<span class="cal-dots">${dots}</span></button>`;
+    const list = byDay[key] || [];
+    const colors = [...new Set(list.map((a) => cond(a.conditionId).color))].slice(0, 3);
+    const cls = [key === today() && 'today', key < today() && 'gone', key === ui.day && 'sel', list.length && 'has'].filter(Boolean).join(' ');
+    cells += `<button type="button" class="cal-day ${cls}" data-act="day" data-day="${key}" aria-pressed="${key === ui.day}"
+      aria-label="${fmtDate(key)}${list.length ? t(`，${list.length} 个预约`, `, ${list.length} appointment${list.length > 1 ? 's' : ''}`) : ''}"${colors[0] ? ` style="--c:${esc(colors[0])}"` : ''}>
+      <span class="num">${d}</span><span class="cal-dots">${colors.map((x) => `<i style="--c:${esc(x)}"></i>`).join('')}</span></button>`;
   }
 
   const dayList = (byDay[ui.day] || []).sort(sortAppts);
   // the chosen day's appointments are already listed above, so they are left out here (no doubles)
   const upcoming = appts.filter((a) => daysFromToday(a.date) >= 0 && a.date !== ui.day).sort(sortAppts).slice(0, 5);
-  const words = [...S.conditions.map((c) => nm(c)), ...new Set(S.appts.map((a) => a.doctor).filter(Boolean))];
+  const words = [...S.conditions.map((c) => ({ w: nm(c), icon: `<i class="dot" style="--c:${esc(c.color)}"></i>` })),
+    ...[...new Set(S.appts.map((a) => a.doctor).filter(Boolean))].map((w) => ({ w, icon: '👨‍⚕️' }))];
+  const atToday = ui.day === today() && ui.month === today().slice(0, 7);
 
   $('#calBody').innerHTML = `
-    ${words.length ? `<div class="quick-row">${words.map((w) => `<button type="button" class="chip-btn" data-act="quick" data-q="${esc(w)}">${esc(w)}</button>`).join('')}</div>` : ''}
+    ${words.length ? `<div class="quick-row">${words.map(({ w, icon }) => `<button type="button" class="chip-btn" data-act="quick" data-q="${esc(w)}">${icon}${esc(w)}</button>`).join('')}</div>` : ''}
+    <div class="cal-card">
     <div class="cal-head">
+      <div class="title">${t(`${m}月`, MONTH_EN[m - 1])} <small>${y}</small></div>
+      ${atToday ? '' : `<button type="button" class="cal-today" data-act="today">${t('今天', 'Today')}</button>`}
       <button type="button" class="cal-nav" data-act="month" data-step="-1" aria-label="${t('上个月', 'Previous month')}">‹</button>
-      <div class="title">${t(`${y}年${m}月`, `${MONTH_EN[m - 1]} ${y}`)}</div>
       <button type="button" class="cal-nav" data-act="month" data-step="1" aria-label="${t('下个月', 'Next month')}">›</button>
     </div>
     <div class="cal-grid">${cells}</div>
-    <div class="btn-row"><button type="button" class="btn small" data-act="today">${t('回到今天', 'Today')}</button></div>
+    </div>
 
-    <div class="section-label">${fmtDate(ui.day)}</div>
+    <div class="cal-sec"><h2>${ui.day === today() ? t('今天', 'Today') : relLabel(ui.day)}</h2><span class="muted">${fmtDate(ui.day)}</span></div>
     ${dayList.length ? dayList.map((a) => apptCard(a, { showDate: false })).join('')
-      : `<div class="empty">${t('这天没有预约<br><small>按「＋ 加预约」新增</small>', 'No appointments this day<br><small>Tap "＋ Appointment"</small>')}</div>`}
+      : `<p class="cal-free">🌿 ${t('这天没有预约', 'No appointments this day')}</p>`}
 
-    <div class="section-label">${dayList.length ? t('⏰ 其他接下来的预约', '⏰ Other upcoming') : t('⏰ 接下来的预约', '⏰ Upcoming')}</div>
-    ${upcoming.length ? upcoming.map((a) => apptCard(a)).join('') : `<div class="empty">${dayList.length ? t('没有其他预约', 'No others') : t('没有接下来的预约', 'Nothing upcoming')}</div>`}
+    <div class="cal-sec"><h2>${dayList.length ? t('其他接下来的预约', 'Other upcoming') : t('接下来的预约', 'Upcoming')}</h2></div>
+    ${upcoming.length ? upcoming.map((a) => apptCard(a)).join('') : `<p class="cal-free">${dayList.length ? t('没有其他预约', 'No others') : t('没有接下来的预约', 'Nothing upcoming')}</p>`}
 `;
 }
 
@@ -1429,7 +1444,7 @@ $('#fab').addEventListener('click', () => {
 // 'root' (the app's first entry), where the next Back leaves the app. Any touch arms 'guard' again.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.9.0'; // keep equal to sw.js VERSION (fh-<this>)
+const APP_VERSION = '3.10.0'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['home', 'meds', 'calendar', 'results', 'log'];
 const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
