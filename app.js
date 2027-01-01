@@ -96,6 +96,7 @@ const sortAppts = (a, b) => (a.date + a.time).localeCompare(b.date + b.time);
 function ask(msg, { ok = t('确定', 'OK'), cancel = t('取消', 'Cancel'), danger = false } = {}) {
   return new Promise((resolve) => {
     const d = $('#ask');
+    d.finish?.(false); // a message that was still open counts as "cancel"
     $('#askBody').innerHTML = msg.split('\n').map(esc).join('<br>');
     const yes = $('#askYes');
     const no = $('#askNo');
@@ -103,7 +104,9 @@ function ask(msg, { ok = t('确定', 'OK'), cancel = t('取消', 'Cancel'), dang
     yes.className = `btn ${danger ? 'danger-fill' : 'primary'}`;
     no.textContent = cancel;
     no.hidden = cancel === null;
-    const done = (v) => { d.close(); resolve(v); };
+    const done = (v) => { d.finish = null; if (d.open) d.close(); resolve(v); };
+    d.finish = done;
+    d.onclose = () => { if (!d.open) d.finish?.(false); }; // the phone's Back can close it without 'cancel'; saves wait for the answer
     yes.onclick = () => done(true);
     no.onclick = () => done(false);
     d.oncancel = (e) => { e.preventDefault(); done(false); };
@@ -182,7 +185,22 @@ let pending = 0;
 let queue = Promise.resolve();
 const failures = [];
 
-const canRedraw = () => !sheet.open && !(document.activeElement?.matches('input, textarea, select') && view.contains(document.activeElement));
+const canRedraw = () => !finger && !sheet.open && !(document.activeElement?.matches('input, textarea, select') && view.contains(document.activeElement));
+
+// A redraw replaces everything on the page. Under a pressing finger that swallowed the tap, and during a swipe the
+// page stayed stuck half off the screen. So background updates wait until the finger is up and the form is closed.
+let finger = false;
+let redrawOwed = false;
+function redraw() {
+  redrawOwed = !canRedraw();
+  if (!redrawOwed) render();
+}
+const payRedraw = () => { if (redrawOwed && S) redraw(); };
+const fingerUp = () => setTimeout(() => { finger = false; payRedraw(); }, 60); // after the tap's own click
+document.addEventListener('pointerdown', () => { finger = true; }, true);
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, fingerUp, true);
+window.addEventListener('blur', fingerUp);
+sheet.addEventListener('close', () => setTimeout(payRedraw));
 
 async function run(ops, { rerender = true } = {}) {
   if (ui.offline) return runAndWait(ops, rerender);
@@ -207,7 +225,7 @@ async function afterSave() {
   if (!errs.length) {
     setOffline(false);
     showToast(t('✅ 已保存', '✅ Saved'), 1500);
-    if (canRedraw()) render();
+    redraw();
     syncCalendarSoon();
     return;
   }
@@ -223,7 +241,7 @@ async function afterSave() {
 
 /** The old way (wait for Google): used when offline, so the form stays open if it fails again. */
 async function runAndWait(ops, rerender) {
-  if (ui.busy) return false;
+  if (ui.busy) { showToast(t('还在同步，请等一下再按', 'Still syncing. Please try again in a moment')); return false; }
   setBusy(true);
   try {
     S = await apply(ops);
@@ -276,7 +294,7 @@ async function refresh() {
     setOffline(true);
   }
   if (S) {
-    if (canRedraw()) render(); // don't redraw over a half-typed form or settings field
+    redraw(); // don't redraw over a half-typed form or settings field
   } else {
     view.innerHTML = `<div class="empty">${t('没有网络，这部机也还没有资料。<br>请连上网络再打开。', 'No internet, and no data on this phone yet.<br>Please connect and open the app again.')}</div>`;
   }
@@ -284,6 +302,8 @@ async function refresh() {
 
 /* ---------- PIN screen ---------- */
 function showPin(msg = '') {
+  if (sheet.open) sheet.close(); // an open form would block the PIN page
+  closeDrawer();
   $('#pinView').hidden = false;
   $('#pinMsg').textContent = msg;
   $('#pinInput').value = '';
@@ -399,9 +419,65 @@ function weekStrip(appts) {
 const pillIcon = (color) => `<span class="pill-ic" style="--c:${esc(color)}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/></svg></span>`;
 
 /** First page: the few things looked up every day — next appointment, current medicines, last readings. */
+/* ---------- after a doctor visit: "anything changed?" ---------- */
+// Shown on the Today page from 1 hour after the appointment (next day if it has no time), for 14 days,
+// until someone taps the last button. That tap is remembered on this phone only.
+const VISIT_DAYS = 14;
+const visitKey = (a) => `${a.id}@${a.date}`; // a moved appointment asks again
+const doneVisits = () => { try { return JSON.parse(localStorage.getItem('fh.visits')) || []; } catch { return []; } };
+const visitStart = (a) => new Date(`${a.date}T${a.time || '23:00'}:00`);
+
+const visitOver = (a) => Date.now() > visitStart(a).getTime() + 3600000;
+
+function visitToReview(pid) {
+  const done = doneVisits();
+  return S.appts.filter((a) => a.personId === pid && daysFromToday(a.date) >= -VISIT_DAYS
+    && visitOver(a) && !done.includes(visitKey(a))).sort(sortAppts).pop();
+}
+/** What the family already updated since that visit (from any phone). */
+function visitUpdates(v) {
+  const since = visitStart(v);
+  const meds = S.meds.some((m) => m.personId === v.personId
+    && (m.startDate >= v.date || (m.endDate && m.endDate >= v.date) || (m.updatedAt && new Date(m.updatedAt) > since)));
+  const next = S.appts.filter((a) => a.personId === v.personId && a.conditionId === v.conditionId && a.id !== v.id
+    && daysFromToday(a.date) >= 0 && a.date > v.date).sort(sortAppts)[0];
+  return { meds, next };
+}
+
+function visitCard(pid) {
+  const v = visitToReview(pid);
+  const others = S.people.filter((p) => p.id !== pid && visitToReview(p.id));
+  const more = others.map((p) => `<button type="button" class="btn link visit-other" data-person="${p.id}">${
+    t(`${esc(nm(p))}也看了医生，去更新 ›`, `${esc(nm(p))} saw a doctor too. Update ›`)}</button>`).join('');
+  if (!v) return more;
+  const { meds, next } = visitUpdates(v);
+  const who = esc(v.doctor || '') || t(`${esc(nm(cond(v.conditionId)))}医生`, `the ${esc(nm(cond(v.conditionId)))} doctor`);
+  const row = (act, icon, label, done, id = v.id) => `<button type="button" class="visit-row ${done ? 'done' : ''}" data-act="${act}" data-id="${id}">
+    <span aria-hidden="true">${done ? '✓' : icon}</span><b>${label}</b>${CHEV}</button>`;
+  return `<section class="visit">
+    <span class="home-label">${t('看完医生了', 'After the visit')} · ${esc(nm(cond(v.conditionId)))}</span>
+    <h2>${t(`${relLabel(v.date)}看了 ${who}，<span class="nobr">有改变吗？</span>`, `${relLabel(v.date)}: saw ${who}. Anything new?`)}</h2>
+    ${row('visit-meds', '💊', meds ? t('药已更新', 'Medicines updated') : t('药有换', 'Medicine changed'), meds)}
+    ${row(next ? 'home-appt' : 'visit-next', '📅', next ? t(`下次：${fmtDate(next.date)}`, `Next: ${fmtDate(next.date)}`) : t('加下次预约', 'Add next appointment'), next, next?.id)}
+    <button type="button" class="btn primary visit-done" data-act="visit-done" data-id="${v.id}">${meds || next ? t('完成', 'Done') : t('没有改变', 'Nothing changed')}</button>
+    <button type="button" class="btn link" data-act="appt-edit" data-id="${v.id}">${t('没去成？改日期', 'Did not go? Change the date')}</button>
+  </section>${more}`;
+}
+
+/** "Medicine changed": pick which one, then the usual change / stop menu. That visit's condition comes first. */
+function visitMeds(v) {
+  const list = S.meds.filter((m) => m.personId === v.personId && isActive(m))
+    .sort((a, b) => (b.conditionId === v.conditionId) - (a.conditionId === v.conditionId));
+  openSheet(`
+    <h1>${t('哪个药有换？', 'Which medicine changed?')}</h1>
+    ${list.map((m) => `<button type="button" class="set-line" data-act="med-menu" data-id="${m.id}">${pillIcon(cond(m.conditionId).color)}<b>${esc(m.name)}</b><span class="set-val">${esc(m.strength)}</span>${CHEV}</button>`).join('')}
+    <button type="button" class="btn menu-item" data-act="visit-med-add" data-id="${v.id}">${t('＋ 医生加了新药', '＋ The doctor added a medicine')}</button>
+    <button type="button" class="btn menu-item" data-act="close-sheet">${t('取消', 'Cancel')}</button>`, () => false);
+}
+
 function pageHome() {
   const pid = ui.person;
-  const next = S.appts.filter((a) => a.personId === pid && daysFromToday(a.date) >= 0).sort(sortAppts);
+  const next = S.appts.filter((a) => a.personId === pid && daysFromToday(a.date) >= 0 && !visitOver(a)).sort(sortAppts);
   const a = next[0];
   const groups = activeMedsByCondition(pid);
   const reading = (kind, unit, label, add) => {
@@ -417,6 +493,7 @@ function pageHome() {
   };
   view.innerHTML = `
     <h1>${t('今天', 'Today')} <small>${fmtDate(today())}</small></h1>
+    ${visitCard(pid)}
     ${a ? `<button type="button" class="home-next" data-act="home-appt" data-id="${a.id}">
         <span class="home-label">${t('下一个预约', 'Next appointment')} · ${esc(nm(cond(a.conditionId)))}</span>
         ${daysFromToday(a.date) < 7
@@ -870,9 +947,10 @@ function stopForm(m) {
   }]));
 }
 
-function apptForm(a) {
+/** preset: starting values for a new appointment (the next one after a visit). */
+function apptForm(a, preset) {
   const isNew = !a;
-  a = a || { personId: ui.person, conditionId: S.conditions[0]?.id, date: ui.day, time: '09:00' };
+  a = a || { personId: ui.person, conditionId: S.conditions[0]?.id, date: ui.day, time: '09:00', ...preset };
   openSheet(`
     <h1>${isNew ? t('新增预约', 'Add appointment') : t('预约', 'Appointment')}</h1>
     <div class="field"><label>${t('谁', 'Who')}</label><select name="personId">${options(S.people, a.personId)}</select></div>
@@ -1366,6 +1444,18 @@ document.addEventListener('click', async (e) => {
     case 'med-add': medForm('add'); break;
     case 'appt-add': if (route() !== 'calendar') ui.day = today(); apptForm(null); break; // on the calendar: the day that is selected
     case 'result-add': resultForm(null); break;
+    case 'visit-meds': visitMeds(appt()); break;
+    case 'visit-med-add': medForm('add', { personId: appt().personId, conditionId: appt().conditionId }); break;
+    case 'visit-next': { // same clinic and doctor; date and time stay empty so nobody saves a wrong one
+      const { personId, conditionId, place, doctor } = appt();
+      apptForm(null, { personId, conditionId, place, doctor, date: '', time: '' });
+      break;
+    }
+    case 'visit-done':
+      localStorage.setItem('fh.visits', JSON.stringify([...doneVisits(), visitKey(appt())].slice(-50)));
+      render();
+      showToast(t('✅ 好的，资料是最新的', '✅ Good, everything is up to date'), 2500);
+      break;
     case 'home-appt': {
       const a = appt();
       ui.day = a.date; ui.month = a.date.slice(0, 7); ui.query = '';
@@ -1497,7 +1587,7 @@ function exportData() {
 // 'root' (the app's first entry), where the next Back leaves the app. Any touch arms 'guard' again.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.12.0'; // keep equal to sw.js VERSION (fh-<this>)
+const APP_VERSION = '3.13.0'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['home', 'meds', 'calendar', 'results'];
 const tabOf = (r) => ({ history: 'meds', test: 'results', log: 'home' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1556,8 +1646,14 @@ function go(hash, dir) {
   if (sub && hash === location.hash) return; // already there (e.g. ⚙️ tapped twice)
   if (dir === undefined) dir = sub ? 1 : Math.sign(TABS.indexOf(target) - TABS.indexOf(tabOf(route())));
   if (!sub && history.state?.fh === 'sub') { // leaving a detail page: step back first, then switch
-    pendingGo = { hash, dir: route() === target ? -1 : dir };
+    const want = pendingGo = { hash, dir: route() === target ? -1 : dir };
     history.back();
+    setTimeout(() => { // Android can reopen the app on a detail page with nothing behind it: Back does nothing, so switch directly
+      if (pendingGo !== want) return;
+      pendingGo = null;
+      history.replaceState({ fh: 'root' }, '', hash);
+      show(want.dir);
+    }, 600);
     return;
   }
   if (sub) history.pushState({ fh: 'sub' }, '', hash);
@@ -1600,8 +1696,12 @@ window.addEventListener('hashchange', () => {
 
 /* Swipe left / right: next / previous tab. On the calendar grid: next / previous month. */
 const swipe = { on: false };
-document.addEventListener('touchstart', (e) => {
+function swipeReset() {
   swipe.on = false;
+  if (swipe.el) Object.assign(swipe.el.style, { transition: '', transform: '', opacity: '' });
+}
+document.addEventListener('touchstart', (e) => {
+  swipeReset(); // also when a second finger lands in the middle of a swipe
   const p = e.touches[0];
   if (e.touches.length !== 1 || !TABS.includes(route()) || !S) return;
   if (sheet.open || $('#ask').open || !$('#drawer').hidden || !$('#doctorView').hidden || !$('#pinView').hidden) return;
@@ -1659,17 +1759,14 @@ document.addEventListener('touchend', () => {
   out.onfinish = finish;
   setTimeout(finish, 160);
 });
-document.addEventListener('touchcancel', () => {
-  if (swipe.on && swipe.el) { swipe.el.style.transform = ''; swipe.el.style.opacity = ''; }
-  swipe.on = false;
-});
+document.addEventListener('touchcancel', swipeReset);
 
 // Get family members' changes when the app comes back to the screen.
 // A new app version downloaded in the background is switched to while the app is hidden.
 let updateReady = false;
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') $('#exitBar').hidden = true;
-  if (document.visibilityState === 'hidden' && updateReady && !sheet.open) location.reload();
+  if (document.visibilityState === 'hidden') { $('#exitBar').hidden = true; swipeReset(); finger = false; }
+  if (document.visibilityState === 'hidden' && updateReady && !sheet.open && !pending) location.reload();
   if (document.visibilityState === 'visible' && S && getPin()) refresh();
 });
 window.addEventListener('online', () => { if (S && getPin()) refresh(); });
