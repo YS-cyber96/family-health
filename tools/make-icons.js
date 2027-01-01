@@ -1,11 +1,11 @@
-// Draws the app icon (no dependencies): green square, beige medical cross, orange dot.
+// Draws the app icon (no dependencies): blue square, white medical cross, pale blue dot.
 //   node tools/make-icons.js   → icons/icon-192.png, icon-512.png, icon-maskable-512.png
 // Shapes stay inside the middle 60%, so Android's round/squircle masks never cut them.
 const fs = require('fs');
 const zlib = require('zlib');
 const path = require('path');
 
-const GREEN = [31, 77, 58]; const BEIGE = [245, 239, 227]; const ORANGE = [224, 122, 31];
+const BLUE = [36, 99, 166]; const WHITE = [255, 255, 255]; const PALE = [143, 192, 240];
 
 function colourAt(x, y) { // x, y in 0..1
   const cx = x - 0.5; const cy = y - 0.5;
@@ -14,9 +14,9 @@ function colourAt(x, y) { // x, y in 0..1
     const dx = Math.abs(a) - (arm - r); const dy = Math.abs(b) - (len - r);
     return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) <= r;
   };
-  if (Math.hypot(cx - 0.17, cy - 0.17) <= 0.085) return ORANGE;
-  if (inBar(cx, cy) || inBar(cy, cx)) return BEIGE;
-  return GREEN;
+  if (Math.hypot(cx - 0.17, cy - 0.17) <= 0.085) return PALE;
+  if (inBar(cx, cy) || inBar(cy, cx)) return WHITE;
+  return BLUE;
 }
 
 function png(size) {

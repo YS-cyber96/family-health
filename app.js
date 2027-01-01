@@ -358,7 +358,7 @@ const showsAll = () => route() === 'calendar' && (ui.all || (searching() && S.pe
 const forPerson = (x) => showsAll() || x.personId === ui.person;
 
 /* ---------- pages ---------- */
-// Pages: #home (today) #meds #history #calendar (with search) #results #test/<testId> #log #settings
+// Pages: #home (today) #meds #history #calendar (with search) #results #test/<testId> #log #settings #settings/people|conditions|tests
 function route() {
   const r = location.hash.slice(1).split('/')[0] || 'home';
   if (r === 'search') return 'calendar'; // search moved into the calendar page
@@ -624,60 +624,123 @@ function renderResults() {
     ${meds.length ? `<div class="section-label">${t('💊 药物', '💊 Medicines')} (${meds.length})</div>${medsHtml}` : ''}`;
 }
 
+/* Settings: a short menu; each list opens on its own page (#settings/people …) and each item in a form. */
+const SET_ICON = {
+  lang: 'M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6',
+  people: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75',
+  conditions: 'M20.8 5.6a5.5 5.5 0 0 0-7.8 0l-1 1-1-1a5.5 5.5 0 0 0-7.8 7.8L12 22l8.8-8.6a5.5 5.5 0 0 0 0-7.8z',
+  tests: 'M9 2h6v4H9zM15 4h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3M9 12h6M9 16h4',
+  sync: 'M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5',
+  backup: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+  logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+};
+const setIcon = (k) => `<svg class="set-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${SET_ICON[k]}"/></svg>`;
+const CHEV = '<svg class="set-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+
 function pageSettings() {
+  const page = { people: setPeople, conditions: setConditions, tests: setTests }[routeArg()];
+  if (page) return page();
+  const dots = S.conditions.slice(0, 6).map((c) => `<i class="dot" style="--c:${esc(c.color)}"></i>`).join('');
+  const row = (k, label, value) => `<a class="set-line" href="#settings/${k}">${setIcon(k)}<b>${label}</b><span class="set-val">${value}</span>${CHEV}</a>`;
+  const act = (a, k, label, value = '', cls = '') => `<button type="button" class="set-line ${cls}" data-act="${a}">${setIcon(k)}<b>${label}</b><span class="set-val">${value}</span></button>`;
   view.innerHTML = `
-    <h1>${t('设定', 'Settings')}</h1>
+    <div class="set-line set-lang">${setIcon('lang')}<b>${t('语言', 'Language')}</b>${langToggle()}</div>
 
-    <div class="section-label">${t('语言', 'Language')}</div>
-    ${langToggle()}
+    <div class="section-label">${t('家里的资料', 'Family records')}</div>
+    ${row('people', t('家人', 'Family'), esc(S.people.map(nm).join(t('、', ', '))))}
+    ${row('conditions', t('病种', 'Conditions'), dots)}
+    ${row('tests', t('检查项目', 'Test items'), t(`${S.tests.length} 项`, String(S.tests.length)))}
 
-    <div class="section-label">${t('家人名字', 'Family members')}</div>
-    ${S.people.map((p) => `
-      <div class="set-row">
-        <div class="field"><label for="person-name-${p.id}">${t('名字', 'Name')}</label>
-          <input type="text" id="person-name-${p.id}" data-set="person-name" data-id="${p.id}" value="${esc(rawName(p))}" placeholder="${t('例如 妈妈', 'e.g. Mama')}"></div>
-        <button type="button" class="btn small danger" data-act="person-del" data-id="${p.id}" aria-label="${t('删除', 'Delete')}">✕</button>
-      </div>`).join('')}
-    <button type="button" class="btn small" data-act="person-add">${t('＋ 新增家人', '＋ Add family member')}</button>
+    <div class="section-label">App</div>
+    ${act('sync', 'sync', t('现在同步', 'Sync now'), esc(fmtTime(ui.syncedAt)))}
+    ${act('backup-menu', 'backup', t('备份和还原', 'Backup and restore'))}
+    ${act('logout', 'logout', t('登出这部机', 'Log out this phone'), '', 'danger')}
 
-    <div class="section-label">${t('病种', 'Conditions')}</div>
-    ${S.conditions.map((c) => `
-      <div class="set-row">
-        <input type="color" data-set="cond-color" data-id="${c.id}" value="${esc(c.color)}" aria-label="${t('颜色', 'Colour')}">
-        <div class="field"><label for="cond-name-${c.id}">${t('病名', 'Condition')}</label>
-          <input type="text" id="cond-name-${c.id}" data-set="cond-name" data-id="${c.id}" value="${esc(rawName(c))}" placeholder="${t('例如 高血压', 'e.g. High blood pressure')}"></div>
-        <button type="button" class="btn small danger" data-act="cond-del" data-id="${c.id}" aria-label="${t('删除', 'Delete')}">✕</button>
-      </div>`).join('')}
-    <button type="button" class="btn small" data-act="cond-add">${t('＋ 新增病种', '＋ Add condition')}</button>
-
-    <div class="section-label">${t('检查项目', 'Test items')}</div>
-    <p class="hint">${t('名字、单位（例如 mmol/L）。正常范围在每一项的趋势图页面改。', 'Name and unit (e.g. mmol/L). Set the normal range on each item\'s chart page.')}</p>
-    ${S.tests.map((x) => `
-      <div class="set-row test-row">
-        <div class="field"><label for="test-zh-${x.id}">${t('中文名', 'Chinese name')}</label>
-          <input type="text" id="test-zh-${x.id}" data-set="test-zh" data-id="${x.id}" value="${esc(x.zh)}" placeholder="例如 血糖"></div>
-        <div class="field"><label for="test-en-${x.id}">${t('英文名', 'English name')}</label>
-          <input type="text" id="test-en-${x.id}" data-set="test-en" data-id="${x.id}" value="${esc(x.en)}" placeholder="e.g. Glucose"></div>
-        <div class="field unit"><label for="test-unit-${x.id}">${t('单位', 'Unit')}</label>
-          <input type="text" id="test-unit-${x.id}" data-set="test-unit" data-id="${x.id}" value="${esc(x.unit)}" placeholder="${t('例如 mmol/L', 'e.g. mmol/L')}"></div>
-        <button type="button" class="btn small danger" data-act="test-del" data-id="${x.id}" aria-label="${t('删除', 'Delete')}">✕</button>
-      </div>`).join('')}
-    <button type="button" class="btn small" data-act="test-add">${t('＋ 新增检查项目', '＋ Add test item')}</button>
-
-    <div class="section-label">${t('资料', 'Data')}</div>
-    <p class="muted">${t('资料存在家里的 Google Sheet，全家同步。', 'Data is kept in the family Google Sheet and shared with everyone.')}<br>
-      ${t('最后同步：', 'Last synced: ')}${esc(fmtTime(ui.syncedAt))}</p>
-    <div class="btn-row">
-      <button type="button" class="btn" data-act="sync">${t('🔄 现在同步', '🔄 Sync now')}</button>
-      <button type="button" class="btn" data-act="export">${t('⬇️ 备份', '⬇️ Export backup')}</button>
-      <button type="button" class="btn" data-act="import">${t('⬆️ 还原', '⬆️ Restore backup')}</button>
-    </div>
-
-    <div class="section-label">${t('这部机', 'This phone')}</div>
-    <p class="muted">${t('登出后要重新输入 PIN。手机不见了，请到 Google Sheet 改 PIN。', 'After logging out you need the PIN again. Lost a phone? Change the PIN in the Google Sheet.')}</p>
-    <button type="button" class="btn danger" data-act="logout">${t('登出这部机', 'Log out this phone')}</button>
-    <p class="version">${t('版本', 'Version')} ${APP_VERSION}</p>
+    <p class="version">${t('资料存在家里的 Google Sheet，全家同步。', 'Data is kept in the family Google Sheet and shared with everyone.')}<br>${t('版本', 'Version')} ${APP_VERSION}</p>
     <input type="file" id="importFile" accept="application/json,.json" hidden>`;
+}
+
+function setList(title, hint, rows, addAct, addLabel) {
+  view.innerHTML = `
+    <p><button type="button" class="btn link" data-act="set-back">${t('‹ 返回', '‹ Back')}</button></p>
+    <h1>${title}</h1>
+    ${hint ? `<p class="hint">${hint}</p>` : ''}
+    ${rows.join('')}
+    <p><button type="button" class="btn" data-act="${addAct}">${addLabel}</button></p>`;
+}
+const setItem = (act, x, lead, value = '') => `
+  <button type="button" class="set-line" data-act="${act}" data-id="${x.id}">${lead}<b>${esc(nm(x))}</b><span class="set-val">${value}</span>${CHEV}</button>`;
+const setPeople = () => setList(t('家人', 'Family'), '',
+  S.people.map((p) => setItem('person-edit', p, `<span class="avatar" aria-hidden="true">${esc(initials(nm(p)))}</span>`)),
+  'person-add', t('＋ 新增家人', '＋ Add family member'));
+const setConditions = () => setList(t('病种', 'Conditions'), '',
+  S.conditions.map((c) => setItem('cond-edit', c, `<i class="dot" style="--c:${esc(c.color)}"></i>`)),
+  'cond-add', t('＋ 新增病种', '＋ Add condition'));
+const setTests = () => setList(t('检查项目', 'Test items'), t('正常范围在「报告」里每一项的图表页面改。', 'Set the normal range on each item\'s chart page, under Report.'),
+  S.tests.map((x) => setItem('test-edit', x, '', esc(x.unit))),
+  'test-add', t('＋ 新增检查项目', '＋ Add test item'));
+
+const delLink = (act, id, label) => `<button type="button" class="btn danger set-del" data-act="${act}" data-id="${id}">${label}</button>`;
+// One name is shown in both languages; an untouched name keeps its own Chinese and English.
+const named = (o, v) => (o && v === rawName(o) ? {} : { zh: v, en: v });
+
+function personForm(p) {
+  openSheet(`
+    <h1>${p ? t('修改家人', 'Edit family member') : t('新增家人', 'Add family member')}</h1>
+    <div class="field"><label>${t('名字', 'Name')} *</label><input type="text" name="name" required value="${p ? esc(rawName(p)) : ''}" placeholder="${t('例如 妈妈', 'e.g. Mama')}" autocomplete="off"></div>
+    ${p ? delLink('person-del', p.id, t('删除这个家人', 'Delete this person')) : ''}
+    ${actions()}`, async (fd) => {
+    const v = fd.get('name').trim();
+    if (!v) { await tell(t('请填名字。', 'Please fill in the name.')); return false; }
+    return run([{ table: 'people', row: { ...(p || { id: uid() }), ...named(p, v) } }]);
+  });
+}
+
+const COND_COLORS = ['#d9822b', '#2f7d5b', '#5b6bbf', '#8a4f9e', '#c2528b', '#2a8fa3', '#8b6b3d', '#6b7785'];
+function condForm(c) {
+  const free = COND_COLORS.find((x) => !S.conditions.some((o) => o.color === x)) || COND_COLORS[2]; // a colour nobody uses yet
+  const now = c?.color || free;
+  openSheet(`
+    <h1>${c ? t('修改病种', 'Edit condition') : t('新增病种', 'Add condition')}</h1>
+    <div class="field"><label>${t('病名', 'Condition')} *</label><input type="text" name="name" required value="${c ? esc(rawName(c)) : ''}" placeholder="${t('例如 高血压', 'e.g. High blood pressure')}" autocomplete="off"></div>
+    <div class="swatch-title">${t('颜色', 'Colour')}</div>
+    <div class="swatches">
+      ${COND_COLORS.map((x, i) => `<button type="button" class="swatch" style="--c:${x}" data-act="pick-color" data-color="${x}" aria-pressed="${x === now}" aria-label="${t('颜色', 'Colour')} ${i + 1}"></button>`).join('')}
+      <label class="swatch-own">${t('自选', 'Other')}<input type="color" name="color" value="${esc(now)}"></label>
+    </div>
+    ${c ? delLink('cond-del', c.id, t('删除这个病种', 'Delete this condition')) : ''}
+    ${actions()}`, async (fd) => {
+    const v = fd.get('name').trim();
+    if (!v) { await tell(t('请填病名。', 'Please fill in the condition.')); return false; }
+    return run([{ table: 'conditions', row: { ...(c || { id: uid() }), ...named(c, v), color: fd.get('color') } }]);
+  });
+  const own = form.querySelector('[name="color"]');
+  own.addEventListener('input', () => markSwatch(own.value));
+}
+function markSwatch(color) {
+  form.querySelectorAll('.swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.color === color)));
+}
+
+function testForm(x) {
+  openSheet(`
+    <h1>${x ? t('修改检查项目', 'Edit test item') : t('新增检查项目', 'Add test item')}</h1>
+    <div class="field"><label>${t('中文名', 'Chinese name')}</label><input type="text" name="zh" value="${esc(x?.zh)}" placeholder="例如 血糖" autocomplete="off"></div>
+    <div class="field"><label>${t('英文名', 'English name')}</label><input type="text" name="en" value="${esc(x?.en)}" placeholder="e.g. Glucose" autocomplete="off"></div>
+    <div class="field"><label>${t('单位', 'Unit')}</label><input type="text" name="unit" value="${esc(x?.unit)}" placeholder="${t('例如 mmol/L', 'e.g. mmol/L')}" autocomplete="off"></div>
+    ${x ? delLink('test-del', x.id, t('删除这一项', 'Delete this item')) : ''}
+    ${actions()}`, async (fd) => {
+    const row = { zh: fd.get('zh').trim(), en: fd.get('en').trim(), unit: fd.get('unit').trim() };
+    if (!row.zh && !row.en) { await tell(t('中文名或英文名，最少填一个。', 'Fill in at least one name.')); return false; }
+    return run([{ table: 'tests', row: { ...(x || { id: uid(), kind: 'num', low: '', high: '' }), ...row } }]);
+  });
+}
+
+function backupMenu() {
+  openSheet(`
+    <h1>${t('备份和还原', 'Backup and restore')}</h1>
+    <button type="button" class="btn menu-item" data-act="export">${t('下载备份', 'Download a backup')}<small>${t('把全家的资料存成一个文件', 'Saves the whole family\'s data as one file')}</small></button>
+    <button type="button" class="btn menu-item danger" data-act="import">${t('用备份还原', 'Restore from a backup')}<small>${t('会取代现在全家的资料', 'Replaces the whole family\'s current data')}</small></button>
+    <button type="button" class="btn menu-item" data-act="close-sheet">${t('取消', 'Cancel')}</button>`, () => false);
 }
 
 /* ---------- forms ---------- */
@@ -883,7 +946,7 @@ function fmtMonth(s, lang = ui.lang) {
 
 // Chart colours (checked for colour-blind safety on the card colour). Blood pressure also uses
 // circle vs square points and end labels, so it never relies on colour alone.
-const SERIES = ['#2a8a5f', '#c2661a'];
+const SERIES = ['#2463a6', '#c2661a'];
 
 /**
  * Trend chart as SVG. big=false → small line for the list; big=true → axes, labels and tap readout.
@@ -1341,23 +1404,20 @@ document.addEventListener('click', async (e) => {
       }
       break;
 
-    case 'person-add': {
-      const pid = uid();
-      closeDrawer();
-      if (route() !== 'settings') go('#settings');
-      if (await run([{ table: 'people', row: { id: pid, zh: '', en: '' } }])) {
-        render();
-        $(`[data-set="person-name"][data-id="${pid}"]`)?.focus(); // ready to type the name
-      }
+    case 'set-back':
+      if (history.state?.fh === 'sub') history.back(); else go('#settings');
       break;
-    }
+    case 'backup-menu': backupMenu(); break;
+    case 'pick-color': form.querySelector('[name="color"]').value = el.dataset.color; markSwatch(el.dataset.color); break;
+    case 'person-add': closeDrawer(); personForm(null); break;
+    case 'person-edit': personForm(person(id)); break;
     case 'person-del': {
       const name = nm(person(id)) || t('这个人', 'this person');
       const used = S.meds.some((m) => m.personId === id) || S.appts.some((a) => a.personId === id)
         || S.results.some((r) => r.personId === id) || S.logs.some((r) => r.personId === id);
       if (S.people.length <= 1) await tell(t('最少要有一个家人。', 'There must be at least one family member.'));
       else if (used) await tell(t(`「${name}」还有药物、预约或记录，不能删除。\n要先删掉这些记录。`, `"${name}" still has medicines, appointments or readings, so they can't be deleted.\nDelete those records first.`));
-      else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true })) await run([{ table: 'people', id, del: true }]);
+      else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true }) && await run([{ table: 'people', id, del: true }])) sheet.close();
       break;
     }
     case 'test-open': go(`#test/${encodeURIComponent(id)}`); break;
@@ -1368,21 +1428,21 @@ document.addEventListener('click', async (e) => {
         if (await run([{ table: 'results', id, del: true }])) sheet.close();
       }
       break;
-    case 'test-add':
-      await run([{ table: 'tests', row: { id: uid(), zh: '新检查', en: 'New test', unit: '', kind: 'num', low: '', high: '' } }]); break;
+    case 'test-add': testForm(null); break;
+    case 'test-edit': testForm(testOf(id)); break;
     case 'test-del': {
       const name = nm(testOf(id));
       if (S.results.some((r) => r.testId === id)) await tell(t(`「${name}」还有检查结果，不能删除。`, `"${name}" still has results, so it can't be deleted.`));
-      else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true })) await run([{ table: 'tests', id, del: true }]);
+      else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true }) && await run([{ table: 'tests', id, del: true }])) sheet.close();
       break;
     }
-    case 'cond-add':
-      await run([{ table: 'conditions', row: { id: uid(), zh: t('新病种', 'New condition'), en: t('新病种', 'New condition'), color: '#5b6bbf' } }]); break;
+    case 'cond-add': condForm(null); break;
+    case 'cond-edit': condForm(cond(id)); break;
     case 'cond-del': {
       const used = S.meds.some((m) => m.conditionId === id) || S.appts.some((a) => a.conditionId === id);
       const name = nm(cond(id));
       if (used) await tell(t('这个病种还有药物或预约，不能删除。', 'This condition still has medicines or appointments, so it can\'t be deleted.'));
-      else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true })) await run([{ table: 'conditions', id, del: true }]);
+      else if (await ask(t(`删除「${name}」？`, `Delete "${name}"?`), { ok: t('删除', 'Delete'), danger: true }) && await run([{ table: 'conditions', id, del: true }])) sheet.close();
       break;
     }
     case 'sync':
@@ -1391,13 +1451,14 @@ document.addEventListener('click', async (e) => {
       setBusy(false);
       if (!ui.offline) showToast(t('✅ 已同步', '✅ Synced'));
       break;
-    case 'export': exportData(); break;
+    case 'export': sheet.close(); exportData(); break;
     case 'import':
+      sheet.close();
       if (ui.offline) await tell(offlineMsg());
       else $('#importFile').click();
       break;
     case 'logout':
-      if (await ask(t('登出这部机？\n要重新输入 PIN 才能再用。', 'Log out this phone?\nYou will need the PIN to use it again.'), { ok: t('登出', 'Log out'), danger: true })) {
+      if (await ask(t('登出这部机？\n要重新输入 PIN 才能再用。\n\n手机不见了？请到 Google Sheet 改 PIN。', 'Log out this phone?\nYou will need the PIN to use it again.\n\nLost a phone? Change the PIN in the Google Sheet.'), { ok: t('登出', 'Log out'), danger: true })) {
         forget(); S = null; view.innerHTML = ''; showPin();
       }
       break;
@@ -1413,29 +1474,11 @@ document.addEventListener('change', async (e) => {
       el.value = '';
       if (await ask(t('用这个备份取代 Google Sheet 里全家的资料？', 'Replace the whole family\'s data in the Google Sheet with this backup?'), { ok: t('取代', 'Replace'), danger: true })) {
         setBusy(true);
-        try { S = await replaceAll(data); ui.syncedAt = new Date().toISOString(); render(); showToast(t('✅ 已还原', '✅ Restored')); }
-        catch (err) { await handleError(err); }
-        finally { setBusy(false); }
+        try { S = await replaceAll(data); ui.syncedAt = new Date().toISOString(); render(); setBusy(false); showToast(t('✅ 已还原', '✅ Restored')); }
+        catch (err) { setBusy(false); await handleError(err); }
       }
     } catch { el.value = ''; await tell(t('文件不对', 'This is not a valid backup file')); }
-    return;
   }
-  const kind = el.dataset.set;
-  if (!kind) return;
-  const v = el.value.trim();
-  let op;
-  if (kind.startsWith('person-')) {
-    const p = S.people.find((x) => x.id === el.dataset.id);
-    op = { table: 'people', row: { ...p, zh: v, en: v } }; // one name, shown in both languages
-  } else if (kind.startsWith('test-')) {
-    const x = S.tests.find((z) => z.id === el.dataset.id);
-    op = { table: 'tests', row: { ...x, [kind.slice(5)]: v } };
-  } else {
-    const c = S.conditions.find((x) => x.id === el.dataset.id);
-    op = { table: 'conditions', row: kind === 'cond-color' ? { ...c, color: v } : { ...c, zh: v, en: v } };
-  }
-  // No redraw — redrawing here would swallow a click on a button (e.g. ✕) right after typing.
-  if (!(await run([op], { rerender: false }))) render(); // offline: put the old value back
 });
 
 function exportData() {
@@ -1454,7 +1497,7 @@ function exportData() {
 // 'root' (the app's first entry), where the next Back leaves the app. Any touch arms 'guard' again.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.11.0'; // keep equal to sw.js VERSION (fh-<this>)
+const APP_VERSION = '3.12.0'; // keep equal to sw.js VERSION (fh-<this>)
 const TABS = ['home', 'meds', 'calendar', 'results'];
 const tabOf = (r) => ({ history: 'meds', test: 'results', log: 'home' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1537,6 +1580,7 @@ window.addEventListener('popstate', () => {
   if (sheet.open) sheet.close();
   closeDoctor();
   if (pendingGo) {
+    if (st === 'sub') { history.back(); return; } // two pages deep (a list inside settings): keep stepping back
     const { hash, dir } = pendingGo;
     pendingGo = null;
     history.replaceState(history.state, '', hash);
