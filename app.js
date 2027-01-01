@@ -317,21 +317,17 @@ function renderPersonBar(tab) {
     : sel === 'all' ? t('全家', 'Everyone')
     : nm(person(ui.person));
   const btns = S.people.map((x) =>
-    `<button type="button" data-person="${x.id}" aria-pressed="${sel === x.id}">${esc(nm(x))}</button>`);
+    `<button type="button" data-person="${x.id}" aria-pressed="${sel === x.id}"><span class="avatar" aria-hidden="true">${esc(initials(nm(x)))}</span><span class="p-name">${esc(nm(x))}</span></button>`);
   btns.push(allowAll
-    ? `<button type="button" data-person="all" aria-pressed="${sel === 'all'}">${t('全家', 'Everyone')}</button>`
+    ? `<button type="button" data-person="all" aria-pressed="${sel === 'all'}"><span class="avatar" aria-hidden="true">${t('全', 'All')}</span><span class="p-name">${t('全家', 'Everyone')}</span></button>`
     : `<p class="drawer-hint">${t('「全家」可以在 📅 预约页选。', '"Everyone" is on the 📅 Calendar page.')}</p>`);
   btns.push(`<button type="button" class="drawer-add" data-act="person-add">${t('＋ 新增家人', '＋ Add family member')}</button>`);
   $('#personList').innerHTML = btns.join('');
   $('#drawerLang').innerHTML = langToggle();
-  // Header: one round button per person; the chosen one shows the full name, so it is always clear whose data this is.
-  const bar = $('#personBar');
-  bar.hidden = tab === 'settings' || S.people.length < 2;
-  $('#whoName').hidden = $('.brand').hidden = !bar.hidden;
-  const av = (id, name, short) => `<button type="button" class="avatar" data-person="${id}" aria-pressed="${sel === id}" aria-label="${esc(name)}">${esc(sel === id ? name : short)}</button>`;
-  bar.innerHTML = S.people.map((x) => av(x.id, nm(x), initials(nm(x)))).join('') + (allowAll ? av('all', t('全家', 'Everyone'), t('全', 'All')) : '');
-  const on = bar.querySelector('[aria-pressed="true"]');
-  if (on) bar.scrollLeft = on.offsetLeft - bar.offsetLeft - 60;
+  // Header: looks the same for 1 or 10 people. The name opens the same menu as ☰; ▾ appears when there is someone to switch to.
+  const canSwitch = tab !== 'settings' && S.people.length > 1;
+  $('#whoBtn').disabled = !canSwitch;
+  $('#whoBtn').classList.toggle('can', canSwitch);
 }
 
 /** 爸爸 → 爸, Ah Kong → AK; two letters when two people would look the same. */
@@ -354,6 +350,7 @@ function closeDrawer() {
   $('#menuBtn').setAttribute('aria-expanded', 'false');
 }
 $('#menuBtn').addEventListener('click', () => ($('#drawer').hidden ? openDrawer() : closeDrawer()));
+$('#whoBtn').addEventListener('click', openDrawer);
 $('#drawer').addEventListener('click', (e) => { if (e.target.id === 'drawer') closeDrawer(); }); // tap outside
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#drawer').hidden) closeDrawer(); });
 const searching = () => route() === 'calendar' && !!ui.query.trim();
@@ -376,13 +373,14 @@ function render() {
   S.logs ||= [];
   if (!S.people.some((p) => p.id === ui.person)) ui.person = S.people[0]?.id;
   const r = route();
-  const tab = { history: 'meds', test: 'results' }[r] || r;
-  document.querySelectorAll('.tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  const tab = tabOf(r);
+  document.querySelectorAll('.tabs a').forEach((a) => {
+    a.classList.toggle('on', a.dataset.tab === tab);
+    if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  placePill(tab);
   renderPersonBar(r);
   $('#gearBtn').classList.toggle('on', r === 'settings');
-  const add = { meds: t('＋ 加药物', '＋ Medicine'), calendar: t('＋ 加预约', '＋ Appointment'), results: t('＋ 加报告', '＋ Report') }[tab];
-  $('#fab').hidden = !add || r === 'history';
-  $('#fab').textContent = add || '';
   ({
     home: pageHome, meds: pageMeds, history: pageHistory, calendar: pageCalendar, results: pageResults, test: pageTest,
     log: pageLog, settings: pageSettings,
@@ -414,7 +412,7 @@ function pageHome() {
         ${x ? `<b>${esc(x.value)}</b> <small>${unit}</small><span class="muted">${relLabel(x.date)}</span>`
           : `<b>—</b><span class="muted">${t('还没有记录', 'No readings yet')}</span>`}
         ${rows.length > 1 ? chartSvg(kind === 'glucose' ? GLUCOSE : WEIGHT, rows, { mini: true }) : ''}</a>
-      <button type="button" class="btn primary" data-act="log-add" data-kind="${kind}">${add}</button>
+      <button type="button" class="btn" data-act="log-add" data-kind="${kind}">${add}</button>
     </div>`;
   };
   view.innerHTML = `
@@ -479,14 +477,14 @@ function pageMeds() {
   view.innerHTML = `
     <div class="page-head">
       <h1>${t(`${name}现在吃的药`, `${name}'s current medicines`)}</h1>
-      ${groups.length ? `<button type="button" class="btn primary" data-act="doctor">${t('👨‍⚕️ 给医生看', '👨‍⚕️ Show doctor')}</button>` : ''}
+      ${groups.length ? `<button type="button" class="btn small" data-act="doctor">${t('👨‍⚕️ 给医生看', '👨‍⚕️ Show doctor')}</button>` : ''}
     </div>
     ${groups.length ? groups.map(({ c, meds }) => `
       <section class="group">
         <div class="group-title"><span class="dot" style="--c:${esc(c.color)}"></span><h2>${esc(nm(c))}</h2></div>
         ${meds.map((m) => medCard(m)).join('')}
       </section>`).join('')
-    : `<div class="empty">${t(`还没有记录${name}的药物。<br>按右下角「＋ 加药物」。`, `No medicines for ${name} yet.<br>Tap "＋ Medicine" at the bottom right.`)}</div>`}
+    : `<div class="empty">${t(`还没有记录${name}的药物。<br>按下面的 ＋ 就可以加。`, `No medicines for ${name} yet.<br>Tap ＋ below to add one.`)}</div>`}
     <p><a class="btn link" href="#history">${t('📜 用药历史', '📜 Medicine history')}</a></p>`;
 }
 
@@ -500,7 +498,7 @@ function pageHistory() {
     <p class="muted">${t('包括已经停的药。', 'Includes medicines that were stopped.')}</p>
     ${meds.length ? meds.map((m) => `
       ${medCard(m, { actions: false, showCond: true })}
-      <div style="margin:-4px 0 12px"><button type="button" class="btn link" data-act="med-edit" data-id="${m.id}">${t('修改 / 删除', 'Edit / delete')}</button></div>`).join('')
+      <div class="hist-edit"><button type="button" class="btn link" data-act="med-edit" data-id="${m.id}">${t('修改 / 删除', 'Edit / delete')}</button></div>`).join('')
     : `<div class="empty">${t('没有记录', 'No records')}</div>`}`;
 }
 
@@ -520,7 +518,7 @@ function apptCard(a, { showDate = true } = {}) {
     <span class="appt-main">
       <span class="appt-top"><b>${esc(nm(c))}</b>${showDate ? `<span class="rel ${n >= 0 && n <= 1 ? 'soon' : ''}">${relLabel(a.date)}</span>` : ''}</span>
       ${showsAll() ? `<span class="appt-line">👤 ${esc(nm(person(a.personId)))}</span>` : ''}
-      ${showDate && (a.time || otherYear) ? `<span class="appt-line">🕐 ${[otherYear ? y : '', esc(a.time || '')].filter(Boolean).join(' · ')}</span>` : ''}
+      ${showDate && (a.time || otherYear) ? `<span class="appt-line when">🕐 ${[otherYear ? y : '', esc(a.time || '')].filter(Boolean).join(' · ')}</span>` : ''}
       ${a.place ? `<span class="appt-line">🏥 ${esc(a.place)}</span>` : ''}
       ${a.doctor ? `<span class="appt-line">👨‍⚕️ ${esc(a.doctor)}</span>` : ''}
       ${a.notes ? `<span class="appt-line muted">📝 ${esc(a.notes)}</span>` : ''}
@@ -724,6 +722,21 @@ const actions = (extra = '') => `
   </div>`;
 
 /** ⋮ on a medicine card. Kept off the card itself so nobody taps "Stop" by accident. */
+/** The ＋ in the middle of the bottom bar: the same short list on every page. */
+function addMenu() {
+  const item = (act, icon, label, kind = '') => `
+    <button type="button" class="btn menu-item add-item" data-act="${act}" ${kind ? `data-kind="${kind}"` : ''}><span>${icon}</span>${label}</button>`;
+  openSheet(`
+    <h1>${t('要加什么？', 'What to add?')}</h1>
+    ${item('log-add', '🩸', t('血糖', 'Blood sugar'), 'glucose')}
+    ${item('log-add', '⚖️', t('体重', 'Weight'), 'weight')}
+    ${item('appt-add', '📅', t('预约', 'Appointment'))}
+    ${item('med-add', '💊', t('药物', 'Medicine'))}
+    ${item('result-add', '📈', t('报告', 'Test report'))}
+    <button type="button" class="btn menu-item" data-act="close-sheet">${t('取消', 'Cancel')}</button>
+  `, () => false);
+}
+
 function medMenu(m) {
   const item = (act, label, hint, cls = '') => `
     <button type="button" class="btn menu-item ${cls}" data-act="${act}" data-id="${m.id}">${label}<small>${hint}</small></button>`;
@@ -986,12 +999,12 @@ function pageResults() {
           <span class="result-name">${testName(tst)}</span>
           <span class="result-value">${esc(last.value)} <small>${esc(tst.unit)}</small></span>
         </div>
-        <div class="result-sub">${[fmtDate(last.date), change(rows), outOfRange(tst, last) ? flag() : ''].filter(Boolean).join(' · ')}</div>
+        <div class="result-sub">${[outOfRange(tst, last) ? flag() : '', fmtDate(last.date), change(rows)].filter(Boolean).join(' · ')}</div>
         ${rangeBar(tst, last)}
         ${rows.length > 1 ? chartSvg(tst, rows) : ''}
       </button>`;
     }).join('')
-    : `<div class="empty">${t('还没有检查结果。<br>按右下角「＋ 加报告」，照报告填。', 'No reports yet.<br>Tap "＋ Report" and copy them from the lab report.')}</div>`}`;
+    : `<div class="empty">${t('还没有检查结果。<br>按下面的 ＋，照报告填。', 'No reports yet.<br>Tap ＋ below and copy them from the lab report.')}</div>`}`;
 }
 
 function pageTest() {
@@ -1106,6 +1119,7 @@ function pageLog() {
         <td class="num">${esc(x.value)}</td><td class="edit">✏️</td>
       </tr>`).join('')}</table>`;
   view.innerHTML = `
+    <p><a class="btn link" href="#home">${t('‹ 返回', '‹ Back')}</a></p>
     <h1>${t(`${name}的记录`, `${name}'s log`)}</h1>
     <p class="muted">${t('在家量的血糖和体重。', 'Blood sugar and weight measured at home.')}</p>
     <div class="log-add">
@@ -1287,7 +1301,8 @@ document.addEventListener('click', async (e) => {
     case 'doctor-close': history.back(); closeDoctor(); break;
     case 'med-menu': medMenu(med()); break;
     case 'med-add': medForm('add'); break;
-    case 'appt-add': ui.day = today(); apptForm(null); break;
+    case 'appt-add': if (route() !== 'calendar') ui.day = today(); apptForm(null); break; // on the calendar: the day that is selected
+    case 'result-add': resultForm(null); break;
     case 'home-appt': {
       const a = appt();
       ui.day = a.date; ui.month = a.date.slice(0, 7); ui.query = '';
@@ -1317,6 +1332,7 @@ document.addEventListener('click', async (e) => {
     case 'today': ui.day = today(); ui.month = ui.day.slice(0, 7); render(); break;
     case 'quick': ui.query = el.dataset.q; pageCalendar(); break;
     case 'clear-search': ui.query = ''; pageCalendar(); break;
+    case 'add-menu': addMenu(); break;
     case 'log-add': logForm(el.dataset.kind); break;
     case 'log-edit': logForm(null, S.logs.find((x) => x.id === id)); break;
     case 'log-delete':
@@ -1431,12 +1447,6 @@ function exportData() {
   URL.revokeObjectURL(a.href);
 }
 
-$('#fab').addEventListener('click', () => {
-  const r = route();
-  if (r === 'meds') medForm('add');
-  else if (r === 'results' || r === 'test') resultForm(null);
-  else apptForm(null);
-});
 /* ---------- moving between pages: tabs, swipes, the phone's Back button ---------- */
 // History has 2 entries at the bottom: 'root' and 'guard' (pushed at the first tap — Chrome only
 // honours entries made after a tap). Back on a tab page pops 'guard' → we land on 'root' → "press
@@ -1444,9 +1454,9 @@ $('#fab').addEventListener('click', () => {
 // 'root' (the app's first entry), where the next Back leaves the app. Any touch arms 'guard' again.
 // Tabs replace the current entry (Back never walks through tabs); detail pages (#history, #test/…,
 // the doctor view) are pushed, so Back returns from them.
-const APP_VERSION = '3.10.0'; // keep equal to sw.js VERSION (fh-<this>)
-const TABS = ['home', 'meds', 'calendar', 'results', 'log'];
-const tabOf = (r) => ({ history: 'meds', test: 'results' }[r] || r);
+const APP_VERSION = '3.11.0'; // keep equal to sw.js VERSION (fh-<this>)
+const TABS = ['home', 'meds', 'calendar', 'results'];
+const tabOf = (r) => ({ history: 'meds', test: 'results', log: 'home' }[r] || r);
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let lastHash = location.hash || '#home'; // page on screen (the 'root' entry may still hold an older one)
 let pendingGo = null;
@@ -1458,6 +1468,32 @@ function armBack() {
 }
 document.addEventListener('pointerdown', armBack, true);
 document.addEventListener('keydown', armBack, true);
+
+/** The soft mark behind the current tab: slides like a drop of water (front edge leads, back edge trails). */
+let pillTab = null;
+function placePill(tab) {
+  const pill = $('#pill');
+  const a = document.querySelector(`.tabs a[data-tab="${tab}"]`);
+  if (!a || !a.offsetWidth) { pill.style.opacity = 0; pillTab = null; return; } // settings: no tab is current
+  const x = a.offsetLeft; const w = a.offsetWidth;
+  const from = pill.getBoundingClientRect().left - a.parentNode.getBoundingClientRect().left - a.parentNode.clientLeft;
+  const moved = pillTab && pillTab !== tab;
+  if (pillTab === tab && pill.offsetWidth === w && pill.dataset.x === String(x)) return; // redraw of the same page
+  pill.getAnimations?.().forEach((r) => r.cancel());
+  Object.assign(pill.style, { width: `${w}px`, transform: `translateX(${x}px)`, opacity: 1 });
+  pill.dataset.x = x;
+  pillTab = tab;
+  if (!moved || reduceMotion) return;
+  const frames = [];
+  for (let i = 0; i <= 20; i++) {
+    const p = i / 20; const lead = 1 - (1 - p) ** 2.2; const trail = p * p * (3 - 2 * p);
+    const left = from + (x - from) * (x > from ? trail : lead);
+    const right = from + w + (x - from) * (x > from ? lead : trail);
+    frames.push({ transform: `translateX(${left}px) scale(${(right - left) / w}, ${1 - 0.1 * Math.sin(Math.PI * p)})` });
+  }
+  pill.animate(frames, { duration: 380 });
+}
+window.addEventListener('resize', () => { if (S) placePill(tabOf(route())); });
 
 function slideIn(el, dir) {
   if (!dir || reduceMotion || !el) return;

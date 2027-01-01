@@ -17,11 +17,10 @@
   <!-- Text here is filled in by app.js from data-zh / data-en, in the language chosen on this phone. -->
   <header class="top">
     <button id="menuBtn" class="menu-btn" type="button" data-zh-label="选择家人和语言" data-en-label="Choose person and language" aria-expanded="false" aria-controls="drawer">☰</button>
-    <div class="who">
-      <div id="whoName" class="who-name"></div>
-      <div class="brand" data-zh="家庭健康" data-en="Family Health"></div>
-      <div id="personBar" class="people" role="group" data-zh-label="选择家人" data-en-label="Choose person" hidden></div>
-    </div>
+    <button id="whoBtn" class="who" type="button" aria-haspopup="true">
+      <span class="who-line"><span id="whoName" class="who-name"></span><svg class="who-more" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
+      <span class="brand" data-zh="家庭健康" data-en="Family Health"></span>
+    </button>
     <a id="gearBtn" class="gear-btn" href="#settings" data-zh-label="设定" data-en-label="Settings"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
   </header>
 
@@ -42,14 +41,13 @@
 
   <main id="view"></main>
 
-  <button id="fab" class="fab" type="button" hidden></button>
-
   <nav class="tabs">
-    <a href="#home" data-tab="home"><span>🏠</span><b data-zh="今天" data-en="Today"></b></a>
-    <a href="#meds" data-tab="meds"><span>💊</span><b data-zh="药物" data-en="Meds"></b></a>
-    <a href="#calendar" data-tab="calendar"><span>📅</span><b data-zh="预约" data-en="Calendar"></b></a>
-    <a href="#results" data-tab="results"><span>📈</span><b data-zh="报告" data-en="Report"></b></a>
-    <a href="#log" data-tab="log"><span>📝</span><b data-zh="记录" data-en="Log"></b></a>
+    <span id="pill" aria-hidden="true"></span>
+    <a href="#home" data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></svg><b data-zh="今天" data-en="Today"></b></a>
+    <a href="#meds" data-tab="meds"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 20.5a4.95 4.95 0 0 1-7-7l10-10a4.95 4.95 0 0 1 7 7zM8.5 8.5l7 7"/></svg><b data-zh="药物" data-en="Meds"></b></a>
+    <button id="fab" type="button" data-act="add-menu" data-zh-label="添加" data-en-label="Add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <a href="#calendar" data-tab="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1zM4 10h16M8 3.5v4M16 3.5v4"/></svg><b data-zh="预约" data-en="Calendar"></b></a>
+    <a href="#results" data-tab="results"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v15a1 1 0 0 0 1 1h15M8 15l3.5-4 3 2.5L20 7"/></svg><b data-zh="报告" data-en="Report"></b></a>
   </nav>
 
   <dialog id="sheet"><form id="sheetForm"></form></dialog>
